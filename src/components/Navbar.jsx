@@ -77,7 +77,7 @@ export default function Navbar({ onConfigChange }) {
                   style={styles.dropdownInput}
                   value={tempUrl}
                   onChange={(e) => setTempUrl(e.target.value)}
-                  placeholder="http://localhost:5000"
+                  placeholder="http://localhost:8000"
                 />
               </div>
               <div style={styles.dropdownActions}>

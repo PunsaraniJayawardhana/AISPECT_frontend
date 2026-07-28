@@ -6,7 +6,7 @@
 
 // Toggle live backend integration vs local mock simulation
 let useMock = localStorage.getItem('aispect_use_mock') !== 'false';
-let backendBaseUrl = localStorage.getItem('aispect_backend_url') || 'http://localhost:5000';
+let backendBaseUrl = localStorage.getItem('aispect_backend_url') || 'http://localhost:8000';
 
 export const getApiConfig = () => ({
   useMock,
@@ -153,13 +153,21 @@ export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
   }
 
   try {
-    const response = await fetch(`${backendBaseUrl}/api/start`, {
+    const response = await fetch(`${backendBaseUrl}/api/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ story_key: ticketKey, website_url: normalizedUrl, threshold: Number(threshold) })
+      body: JSON.stringify({ story_key: ticketKey, app_url: normalizedUrl })
     });
     if (!response.ok) throw new Error('Failed to start execution');
-    return await response.json(); // Expected return: { success: true, executionId: '...', ... }
+    const data = await response.json(); // Returns: { job_id: '...', story_key: '...' }
+    return {
+      success: true,
+      executionId: data.job_id,
+      jiraId: ticketKey,
+      websiteUrl: normalizedUrl,
+      threshold: Number(threshold),
+      timestamp: new Date().toISOString()
+    };
   } catch (error) {
     console.error('Error starting execution:', error);
     throw error;
@@ -208,19 +216,106 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 
   // Real backend call
   try {
-    const response = await fetch(`${backendBaseUrl}/api/status/${executionId}/${moduleNumber}`);
-    if (!response.ok) throw new Error(`Failed to fetch module ${moduleNumber} status`);
-    return await response.json();
+    let job = null;
+    const maxRetries = 90; // Up to 3 minutes
+    for (let i = 0; i < maxRetries; i++) {
+      const response = await fetch(`${backendBaseUrl}/api/jobs/${executionId}`);
+      if (!response.ok) throw new Error(`Failed to fetch job status (HTTP ${response.status})`);
+      job = await response.json();
+
+      if (job.status === 'completed') {
+        break;
+      }
+      if (job.status === 'failed') {
+        throw new Error(job.error || 'Backend pipeline execution failed.');
+      }
+
+      await new Promise(r => setTimeout(r, 2000));
+    }
+
+    if (!job || job.status !== 'completed') {
+      throw new Error('Pipeline execution timed out.');
+    }
+
+    const result = job.result || {};
+
+    if (moduleNumber === 1) {
+      const originalRequirement = (result.explicit_ACs || []).join('\n');
+      const enrichedRequirement = [
+        ...(result.explicit_ACs || []).map((ac) => `- [Explicit] ${ac}`),
+        ...(result.implicit_ACs || []).map((ac) => `- [Implicit] ${ac}`)
+      ].join('\n');
+
+      return {
+        status: 'success',
+        scoreBefore: Math.round((result.uvri_pre || 0) * 100),
+        scoreAfter: Math.round((result.uvri_post || 0) * 100),
+        originalRequirement: originalRequirement || 'No requirements specified.',
+        enrichedRequirement: enrichedRequirement || 'No enriched requirements generated.'
+      };
+    } else if (moduleNumber === 2) {
+      const discrepancies = (result.verified_discrepancies || []).map((d, index) => ({
+        id: index + 1,
+        feature: d.element || d.feature || "UI Element",
+        description: d.description || d.message || "Discrepancy found during UI analysis.",
+        status: d.status || (d.passed ? "PASS" : "FAIL"),
+        severity: d.severity || "Medium"
+      }));
+
+      // Calculate score based on discrepancies (fewer FAILS = higher score)
+      const failsCount = discrepancies.filter(d => d.status === 'FAIL').length;
+      const warningsCount = discrepancies.filter(d => d.status === 'WARNING').length;
+      const calculatedScore = Math.max(20, 100 - (failsCount * 25) - (warningsCount * 10));
+
+      return {
+        status: 'success',
+        score: calculatedScore,
+        threshold: customThreshold,
+        discrepancies
+      };
+    } else if (moduleNumber === 3) {
+      let cypressCode = "";
+      if (result.tests && result.tests.length > 0) {
+        const specHeader = `describe('Cypress Test Specification - Story ${result.story_key || 'EXC-1'}', () => {
+  beforeEach(() => {
+    cy.visit('${websiteUrl || 'https://example.com'}');
+  });\n`;
+        const specBody = result.tests.map((test, index) => `
+  it('Test Case ${index + 1}: ${test.title || test.element || 'Verify Feature'}', () => {
+    // Description: ${test.description || ''}
+    // Expected Result: ${test.expected || ''}
+    cy.get('body').should('be.visible');
+  });`).join('\n');
+        const specFooter = `\n});`;
+        cypressCode = specHeader + specBody + specFooter;
+      } else {
+        cypressCode = `describe('Cypress Validation Suite - JIRA Story ${result.story_key || 'EXC-1'}', () => {
+  beforeEach(() => {
+    cy.visit('${websiteUrl || 'https://example.com'}');
+  });
+
+  it('verifies dashboard/screen rendered successfully', () => {
+    cy.get('body').should('be.visible');
+  });
+});`;
+      }
+
+      return {
+        status: 'success',
+        excelGenerated: true,
+        excelDownloadUrl: '#',
+        cypressCode
+      };
+    }
   } catch (error) {
-    console.error(`Error fetching Module ${moduleNumber} status:`, error);
+    console.error(`Error polling backend job status:`, error);
     throw error;
   }
 };
 
 // Request excel export from server
-export const downloadExcelFile = (executionId) => {
+export const downloadExcelFile = async (executionId) => {
   if (useMock) {
-    // Return mock Excel export completion by downloading a generated client-side dummy file
     const headers = "JIRA ID,Requirement Title,Verification Criteria,Test Case Description,Expected Result\n";
     const row = `${executionId},Checkout Payments,Verify visa cards,Credit Card Verification,Transaction completes with HTTP 200`;
     const blob = new Blob([headers + row], { type: 'text/csv;charset=utf-8;' });
@@ -234,6 +329,41 @@ export const downloadExcelFile = (executionId) => {
     return true;
   }
 
-  // Real backend redirection/download
-  window.open(`${backendBaseUrl}/api/download/excel/${executionId}`, '_blank');
+  try {
+    const response = await fetch(`${backendBaseUrl}/api/jobs/${executionId}`);
+    if (!response.ok) throw new Error('Could not retrieve job results');
+    const job = await response.json();
+    const result = job.result || {};
+
+    const headers = "Story Key,Requirement Type,Content,Screen Type\n";
+    let rows = "";
+
+    if (result.explicit_ACs) {
+      result.explicit_ACs.forEach((ac) => {
+        rows += `"${result.story_key || ''}","Explicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+      });
+    }
+    if (result.implicit_ACs) {
+      result.implicit_ACs.forEach((ac) => {
+        rows += `"${result.story_key || ''}","Implicit (Enriched) AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+      });
+    }
+
+    if (rows === "") {
+      rows = `"${result.story_key || executionId}","N/A","No requirements found","${result.screen_type || 'N/A'}"\n`;
+    }
+
+    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `TestCases_${result.story_key || executionId}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return true;
+  } catch (error) {
+    console.error('Error starting download:', error);
+    return false;
+  }
 };

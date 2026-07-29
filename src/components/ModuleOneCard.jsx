@@ -31,6 +31,70 @@ export default function ModuleOneCard({ data, status }) {
     return 'low';
   };
 
+  const renderEnrichedRequirement = (text) => {
+    if (!text) {
+      return <div className="requirement-fallback">No enrichment generated.</div>;
+    }
+
+    const lines = text.split('\n').filter((line) => line.trim() !== '');
+
+    return (
+      <div className="requirement-list">
+        {lines.map((line, index) => {
+          const isImplicit = line.includes('[Implicit]');
+          const isExplicit = line.includes('[Explicit]');
+
+          if (isImplicit) {
+            const cleanText = line
+              .replace(/^-\s*\[Implicit\]\s*/i, '')
+              .replace(/^\[Implicit\]\s*/i, '')
+              .trim();
+            return (
+              <div key={index} className="requirement-item implicit">
+                <div>
+                  <span className="requirement-badge implicit">
+                    <Sparkles size={10} style={{ marginRight: '4px' }} />
+                    Implicit (AI Enriched)
+                  </span>
+                </div>
+                <div className="requirement-text">
+                  {cleanText}
+                </div>
+              </div>
+            );
+          }
+
+          if (isExplicit) {
+            const cleanText = line
+              .replace(/^-\s*\[Explicit\]\s*/i, '')
+              .replace(/^\[Explicit\]\s*/i, '')
+              .trim();
+            return (
+              <div key={index} className="requirement-item explicit">
+                <div>
+                  <span className="requirement-badge explicit">
+                    <FileText size={10} style={{ marginRight: '4px' }} />
+                    Explicit AC
+                  </span>
+                </div>
+                <div className="requirement-text explicit">
+                  {cleanText}
+                </div>
+              </div>
+            );
+          }
+
+          // Fallback line rendering
+          return (
+            <div key={index} className="requirement-fallback">
+              {line}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="glass-card" style={styles.card}>
       <div style={styles.header}>
@@ -91,8 +155,8 @@ export default function ModuleOneCard({ data, status }) {
             <span>Enriched Verifiable Specification</span>
             <Sparkles size={12} />
           </div>
-          <div className="req-content" style={styles.enrichedText}>
-            {enrichedRequirement || 'No enrichment generated.'}
+          <div className="req-content" style={{ padding: 0 }}>
+            {renderEnrichedRequirement(enrichedRequirement)}
           </div>
         </div>
       </div>

@@ -41,6 +41,12 @@ const mockEnrichedRequirements = {
     enriched: "1. Admin Dashboard User Table must feature instant search (debounce 300ms) across fields: Name, Email, and Role.\n2. Deletion action must require a double-confirm modal dialog before resolving.\n3. Export button must render an XLSX spreadsheet of current search/filter results.\n4. Row hover state must display detail tooltips for last login timestamps.",
     scoreBefore: 50,
     scoreAfter: 94
+  },
+  "EXC-1": {
+    original: "Users can register using manual form (Name, Email, Password, Confirm Password) or Google account. Prevent duplicate registrations.",
+    enriched: "- [Explicit] Users can register using a manual registration form with the following fields: — Name: Required. Error if empty: \"Name is required\".\n- [Explicit] Users can register using a manual registration form with the following fields: — Email: Required. Must be a valid email format. Error if invalid: \"Invalid email number\".\n- [Explicit] Users can register using a manual registration form with the following fields: — Password: Required. Masked input. Error if empty: \"Password is required\".\n- [Explicit] Users can register using a manual registration form with the following fields: — Confirm Password: Required. Masked input. Error if empty: \"Confirm the password\".\n- [Explicit] Users can register using a manual registration form with the following fields: — Create Account Button: Validates all fields and creates the account. On success, redirects to the Home Screen.\n- [Explicit] Users can register quickly using their existing Google identity: — Sign up with Google Button: Initiates the Google OAuth 2.0 flow when tapped.\n- [Explicit] There is a path for users who already have an account to prevent duplicate registrations: — Log in Link: Text \"Log in\" located at the bottom of the form.\n- [Explicit] If the email is already registered, display the message: \"An account with this email already exists\".\n- [Implicit] The sign up screen displays the Exclusive platform logo prominently, above the registration form.\n- [Implicit] The sign up screen displays a prominent heading such as 'Create Account' or 'Sign Up' at the top of the registration form.\n- [Implicit] The sign up screen displays a short subheading or descriptive line beneath the main heading, such as 'Enter your details below'.\n- [Implicit] The sign up screen displays a static prompt label immediately before the 'Log in' link, such as 'Already have an account?'.\n- [Implicit] A visual separator — such as a horizontal rule with the label 'Or' — is displayed between the 'Create Account' button and the 'Sign up with Google' button.\n- [Implicit] The 'Sign up with Google' button displays the recognisable Google 'G' logo icon alongside its label text.\n- [Implicit] The Name input field displays a visible label or placeholder text identifying it as the 'Name' field.\n- [Implicit] The Email input field displays a visible label or placeholder text identifying it as the 'Email' field.\n- [Implicit] The Password input field displays a visible label or placeholder text identifying it as the 'Password' field.\n- [Implicit] The Confirm Password input field displays a visible label or placeholder text identifying it as the 'Confirm Password' field.\n- [Implicit] The Password input field includes a show/hide toggle icon that allows the user to reveal or conceal the masked input.\n- [Implicit] The Confirm Password input field includes a show/hide toggle icon that allows the user to reveal or conceal the masked input.",
+    scoreBefore: 45,
+    scoreAfter: 93
   }
 };
 
@@ -59,6 +65,11 @@ const mockDiscrepancies = {
     { id: 1, feature: "Confirm Modal", description: "Double-confirm modal triggers, but deleting a user from it causes database sync lag.", status: "WARNING", severity: "Medium" },
     { id: 2, feature: "Search Debounce", description: "Search query debounces at exactly 300ms; results render dynamically.", status: "PASS", severity: "Low" },
     { id: 3, feature: "Export Button", description: "Excel export functionality generates valid files and initiates client download.", status: "PASS", severity: "Low" }
+  ],
+  "EXC-1": [
+    { id: 1, feature: "Logo Display", description: "Exclusive platform logo is missing or scaled incorrectly on mobile screen size.", status: "FAIL", severity: "Medium" },
+    { id: 2, feature: "Confirm Password Toggle", description: "Confirm Password field lacks the show/hide toggle icon.", status: "FAIL", severity: "High" },
+    { id: 3, feature: "Google Logo Icon", description: "Google 'G' logo is correctly aligned inside the 'Sign up with Google' button.", status: "PASS", severity: "Low" }
   ]
 };
 
@@ -107,6 +118,19 @@ const mockCypressCodes = {
     cy.wait(350); // wait for debounce
     cy.get('.user-row').should('have.length.at.least', 1);
     cy.get('.user-row').first().should('contain', 'John Doe');
+  });
+});`,
+  "EXC-1": (url) => `describe('Sign Up / Registration Verification - EXC-1', () => {
+  beforeEach(() => {
+    cy.visit('${url || 'http://localhost:3000'}');
+  });
+
+  it('checks logo display', () => {
+    cy.get('[data-testid="platform-logo"]').should('be.visible');
+  });
+
+  it('validates confirm password show/hide toggle exists', () => {
+    cy.get('[data-testid="toggle-confirm-password"]').should('exist');
   });
 });`
 };

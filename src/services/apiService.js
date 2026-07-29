@@ -5,7 +5,7 @@
  */
 
 // Toggle live backend integration vs local mock simulation
-let useMock = localStorage.getItem('aispect_use_mock') !== 'false';
+let useMock = localStorage.getItem('aispect_use_mock') === 'true';
 let backendBaseUrl = localStorage.getItem('aispect_backend_url') || 'http://localhost:8000';
 
 export const getApiConfig = () => ({
@@ -191,17 +191,69 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         enrichedRequirement: enrichment.enriched
       };
     } else if (moduleNumber === 2) {
-      const discrepancies = mockDiscrepancies[ticketKey] || defaultDiscrepancies;
-      // Calculate score based on discrepancies (fewer FAILS = higher score)
-      const failsCount = discrepancies.filter(d => d.status === 'FAIL').length;
-      const warningsCount = discrepancies.filter(d => d.status === 'WARNING').length;
-      const calculatedScore = Math.max(20, 100 - (failsCount * 25) - (warningsCount * 10));
+      const rawList = mockDiscrepancies[ticketKey] || [
+        {
+          id: 1,
+          element_name: "Apple Pay Button",
+          discrepancy_type: "Missing Element",
+          description: "The 'Apple Pay Button' is missing from the design at Header / Payment Section.",
+          location: "Header / Payment Section",
+          confidence_index: 1.0,
+          confidence_label: "HIGH",
+          identified_in_runs: 5,
+          n_passes: 5,
+          severity: "HIGH",
+          violated_criterion: "Payment options must support Visa, Mastercard, and Apple Pay.",
+          feedback: "The 'Apple Pay Button' is missing from the design at Header / Payment Section. This element is required by AC-01 and was not found in 5 out of 5 validation passes. Recommended Action: Add Apple Pay button asset to Figma design spec."
+        },
+        {
+          id: 2,
+          element_name: "Zip Code Tax Calculation",
+          discrepancy_type: "Business Rule Violation",
+          description: "Tax calculation label indicates static rate instead of dynamic Zip Code lookup.",
+          location: "Footer / Order Summary",
+          confidence_index: 0.6,
+          confidence_label: "MEDIUM",
+          identified_in_runs: 3,
+          n_passes: 5,
+          severity: "MEDIUM",
+          violated_criterion: "Transaction summaries must calculate taxes dynamically based on Zip code.",
+          feedback: "The design of 'Zip Code Tax Calculation' at Footer / Order Summary displays a static rate violating AC-04. Detected in 3 out of 5 passes. Recommended Action: QA Engineer review required to verify if tax breakdown modal is included in secondary screen specs."
+        },
+        {
+          id: 3,
+          element_name: "Credit Card Field Border",
+          discrepancy_type: "Layout Constraint Mismatch",
+          description: "Card input field border width is 1px instead of required 2px highlight.",
+          location: "Form Center",
+          confidence_index: 0.4,
+          confidence_label: "LOW",
+          identified_in_runs: 2,
+          n_passes: 5,
+          severity: "LOW",
+          violated_criterion: "Layout must display credit card input validation styling clearly.",
+          feedback: "Minor border styling mismatch detected in 2 out of 5 passes. Discarded as low confidence finding."
+        }
+      ];
+
+      const highConf = rawList.filter(d => (d.confidence_label || d.confidenceLabel) === 'HIGH');
+      const medConf = rawList.filter(d => (d.confidence_label || d.confidenceLabel) === 'MEDIUM');
+      const lowConf = rawList.filter(d => (d.confidence_label || d.confidenceLabel) === 'LOW');
+
+      // Calculate score based on findings (fewer HIGH/MEDIUM discrepancies = higher score)
+      const calculatedScore = Math.max(20, 100 - (highConf.length * 25) - (medConf.length * 10));
 
       return {
         status: 'success',
         score: calculatedScore,
         threshold: customThreshold,
-        discrepancies
+        discrepancies: rawList,
+        highConfidence: highConf,
+        mediumConfidence: medConf,
+        lowConfidence: lowConf,
+        staticACsCount: 4,
+        dynamicACsCount: 2,
+        nPasses: 5
       };
     } else if (moduleNumber === 3) {
       const genCypress = mockCypressCodes[ticketKey] || defaultCypress;
@@ -254,24 +306,91 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         enrichedRequirement: enrichedRequirement || 'No enriched requirements generated.'
       };
     } else if (moduleNumber === 2) {
-      const discrepancies = (result.verified_discrepancies || []).map((d, index) => ({
-        id: index + 1,
-        feature: d.element || d.feature || "UI Element",
-        description: d.description || d.message || "Discrepancy found during UI analysis.",
-        status: d.status || (d.passed ? "PASS" : "FAIL"),
-        severity: d.severity || "Medium"
-      }));
+      const rawDiscrepancies = result.all_discrepancies || result.verified_discrepancies || [];
+      const discrepancies = rawDiscrepancies.map((d, index) => {
+        const ci = d.confidence_index !== undefined ? d.confidence_index : 1.0;
+        const label = d.confidence_label || (ci >= 0.8 ? 'HIGH' : ci >= 0.6 ? 'MEDIUM' : 'LOW');
+        return {
+          id: index + 1,
+          element_name: d.element_name || d.element || d.feature || `UI Element #${index + 1}`,
+          discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+          description: d.description || d.message || "Discrepancy found during UI analysis.",
+          location: d.location || d.screen_region || 'Screen Region',
+          confidence_index: ci,
+          confidence_label: label,
+          identified_in_runs: d.identified_in_runs !== undefined ? d.identified_in_runs : 5,
+          n_passes: d.n_passes || 5,
+          severity: (d.severity || 'MEDIUM').toUpperCase(),
+          violated_criterion: d.violated_criterion || d.requirement_id || '',
+          feedback: d.feedback || `${d.description || 'Discrepancy detected.'} (Confidence: ${label}, ${d.identified_in_runs || 5}/5 passes)`
+        };
+      });
+
+      const highConf = result.high_confidence_discrepancies 
+        ? result.high_confidence_discrepancies.map((d, i) => ({
+            id: i + 1,
+            element_name: d.element_name || d.element || 'UI Element',
+            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+            description: d.description || '',
+            location: d.location || d.screen_region || 'N/A',
+            confidence_index: d.confidence_index || 1.0,
+            confidence_label: 'HIGH',
+            identified_in_runs: d.identified_in_runs || 5,
+            n_passes: d.n_passes || 5,
+            severity: (d.severity || 'HIGH').toUpperCase(),
+            violated_criterion: d.violated_criterion || '',
+            feedback: d.feedback || d.description || ''
+          }))
+        : discrepancies.filter(d => d.confidence_label === 'HIGH');
+
+      const medConf = result.medium_confidence_discrepancies
+        ? result.medium_confidence_discrepancies.map((d, i) => ({
+            id: i + 1,
+            element_name: d.element_name || d.element || 'UI Element',
+            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+            description: d.description || '',
+            location: d.location || d.screen_region || 'N/A',
+            confidence_index: d.confidence_index || 0.6,
+            confidence_label: 'MEDIUM',
+            identified_in_runs: d.identified_in_runs || 3,
+            n_passes: d.n_passes || 5,
+            severity: (d.severity || 'MEDIUM').toUpperCase(),
+            violated_criterion: d.violated_criterion || '',
+            feedback: d.feedback || d.description || ''
+          }))
+        : discrepancies.filter(d => d.confidence_label === 'MEDIUM');
+
+      const lowConf = result.low_confidence_discrepancies
+        ? result.low_confidence_discrepancies.map((d, i) => ({
+            id: i + 1,
+            element_name: d.element_name || d.element || 'UI Element',
+            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+            description: d.description || '',
+            location: d.location || d.screen_region || 'N/A',
+            confidence_index: d.confidence_index || 0.4,
+            confidence_label: 'LOW',
+            identified_in_runs: d.identified_in_runs || 2,
+            n_passes: d.n_passes || 5,
+            severity: (d.severity || 'LOW').toUpperCase(),
+            violated_criterion: d.violated_criterion || '',
+            feedback: d.feedback || d.description || ''
+          }))
+        : discrepancies.filter(d => d.confidence_label === 'LOW');
 
       // Calculate score based on discrepancies (fewer FAILS = higher score)
-      const failsCount = discrepancies.filter(d => d.status === 'FAIL').length;
-      const warningsCount = discrepancies.filter(d => d.status === 'WARNING').length;
-      const calculatedScore = Math.max(20, 100 - (failsCount * 25) - (warningsCount * 10));
+      const calculatedScore = Math.max(20, 100 - (highConf.length * 25) - (medConf.length * 10));
 
       return {
         status: 'success',
         score: calculatedScore,
         threshold: customThreshold,
-        discrepancies
+        discrepancies,
+        highConfidence: highConf,
+        mediumConfidence: medConf,
+        lowConfidence: lowConf,
+        staticACsCount: (result.static_ACs || []).length,
+        dynamicACsCount: (result.dynamic_ACs || []).length,
+        nPasses: 5
       };
     } else if (moduleNumber === 3) {
       let cypressCode = "";

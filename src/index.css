@@ -695,3 +695,115 @@ p {
   font-size: 11px;
 }
 
+/* Requirement Enrichment List Styling */
+.requirement-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.requirement-item {
+  border-radius: var(--border-radius-md);
+  padding: 14px 16px;
+  transition: var(--transition-smooth);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.requirement-item.explicit {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.requirement-item.explicit:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(99, 102, 241, 0.20);
+  transform: translateY(-1px);
+}
+
+.requirement-item.implicit {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.08) 0%, rgba(99, 102, 241, 0.03) 100%);
+  border: 1px solid rgba(6, 182, 212, 0.25);
+  box-shadow: 0 4px 20px rgba(6, 182, 212, 0.05);
+  position: relative;
+  overflow: hidden;
+}
+
+.requirement-item.implicit::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 100%;
+  background: linear-gradient(to bottom, var(--color-secondary), var(--color-primary));
+}
+
+.requirement-item.implicit:hover {
+  border-color: rgba(6, 182, 212, 0.50);
+  box-shadow: 0 4px 25px rgba(6, 182, 212, 0.12), 0 0 10px rgba(6, 182, 212, 0.05);
+  transform: translateY(-2px);
+}
+
+.requirement-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+  width: fit-content;
+}
+
+.requirement-badge.explicit {
+  background: rgba(99, 102, 241, 0.15);
+  color: #a5b4fc;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+.requirement-badge.implicit {
+  background: rgba(6, 182, 212, 0.20);
+  color: #67e8f9;
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  animation: pulse-glow 3s infinite;
+}
+
+.requirement-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.requirement-text.explicit {
+  color: var(--color-text-secondary);
+}
+
+.requirement-fallback {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--color-text-primary);
+  padding: 10px 14px;
+  border-left: 2px solid var(--color-text-muted);
+  background: rgba(255, 255, 255, 0.02);
+  margin-bottom: 6px;
+  border-radius: 0 var(--border-radius-sm) var(--border-radius-sm) 0;
+  text-align: left;
+}
+
+@keyframes pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(6, 182, 212, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 10px rgba(6, 182, 212, 0.5);
+  }
+}
+
+

@@ -1,7 +1,9 @@
-import React from 'react';
-import { ArrowRight, Sparkles, FileText, CheckCircle, Clock } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, Sparkles, FileText, CheckCircle, Clock, Layers } from 'lucide-react';
 
 export default function ModuleOneCard({ data, status }) {
+  const [activeTab, setActiveTab] = useState('enriched');
+
   if (status === 'idle') {
     return (
       <div className="glass-card" style={styles.idleCard}>
@@ -22,7 +24,15 @@ export default function ModuleOneCard({ data, status }) {
     );
   }
 
-  const { originalRequirement, enrichedRequirement, scoreBefore, scoreAfter } = data || {};
+  const {
+    originalRequirement,
+    enrichedRequirement,
+    scoreBefore,
+    scoreAfter,
+    explicit_ACs = [],
+    implicit_ACs = [],
+    enriched_ACs = []
+  } = data || {};
   const improvement = scoreAfter - scoreBefore;
 
   const getScoreColorClass = (score) => {
@@ -31,68 +41,120 @@ export default function ModuleOneCard({ data, status }) {
     return 'low';
   };
 
-  const renderEnrichedRequirement = (text) => {
-    if (!text) {
-      return <div className="requirement-fallback">No enrichment generated.</div>;
+  // Fallback parsing if backend returned them combined or old cached data is used
+  let finalExplicit = [...explicit_ACs];
+  let finalImplicit = [...implicit_ACs];
+  let finalEnriched = [...enriched_ACs];
+
+  if (finalExplicit.length === 0 && finalImplicit.length === 0 && finalEnriched.length === 0) {
+    if (enrichedRequirement) {
+      const lines = enrichedRequirement.split('\n').filter(Boolean);
+      lines.forEach((line) => {
+        if (line.includes('[Explicit]')) {
+          finalExplicit.push(line.replace(/^-\s*\[Explicit\]\s*/i, '').replace(/^\[Explicit\]\s*/i, '').trim());
+        } else if (line.includes('[Implicit]')) {
+          finalImplicit.push(line.replace(/^-\s*\[Implicit\]\s*/i, '').replace(/^\[Implicit\]\s*/i, '').trim());
+        } else {
+          const cleaned = line.replace(/^\d+\.\s*/, '').trim();
+          if (cleaned) finalEnriched.push(cleaned);
+        }
+      });
+      if (finalEnriched.length === 0) {
+        finalEnriched = [...finalExplicit, ...finalImplicit];
+      }
+    } else if (originalRequirement) {
+      finalExplicit = [originalRequirement];
+      finalEnriched = [originalRequirement];
+    }
+  }
+
+  // Ensure enriched has everything if empty
+  if (finalEnriched.length === 0 && (finalExplicit.length > 0 || finalImplicit.length > 0)) {
+    finalEnriched = [...finalExplicit, ...finalImplicit];
+  }
+
+  const renderSelectedACList = () => {
+    let listToRender = [];
+    let type = 'enriched';
+
+    if (activeTab === 'explicit') {
+      listToRender = finalExplicit;
+      type = 'explicit';
+    } else if (activeTab === 'implicit') {
+      listToRender = finalImplicit;
+      type = 'implicit';
+    } else {
+      listToRender = finalEnriched;
+      type = 'enriched';
     }
 
-    const lines = text.split('\n').filter((line) => line.trim() !== '');
+    if (listToRender.length === 0) {
+      return <div className="requirement-fallback" style={{ padding: '20px', textAlign: 'center', color: 'var(--color-text-muted)' }}>No criteria found in this category.</div>;
+    }
 
     return (
       <div className="requirement-list">
-        {lines.map((line, index) => {
-          const isImplicit = line.includes('[Implicit]');
-          const isExplicit = line.includes('[Explicit]');
-
-          if (isImplicit) {
-            const cleanText = line
-              .replace(/^-\s*\[Implicit\]\s*/i, '')
-              .replace(/^\[Implicit\]\s*/i, '')
-              .trim();
-            return (
-              <div key={index} className="requirement-item implicit">
-                <div>
-                  <span className="requirement-badge implicit">
-                    <Sparkles size={10} style={{ marginRight: '4px' }} />
-                    Implicit (AI Enriched)
-                  </span>
-                </div>
-                <div className="requirement-text">
-                  {cleanText}
-                </div>
-              </div>
-            );
-          }
-
-          if (isExplicit) {
-            const cleanText = line
-              .replace(/^-\s*\[Explicit\]\s*/i, '')
-              .replace(/^\[Explicit\]\s*/i, '')
-              .trim();
-            return (
-              <div key={index} className="requirement-item explicit">
-                <div>
-                  <span className="requirement-badge explicit">
+        {listToRender.map((text, index) => (
+          <div key={index} className={`requirement-item ${type}`}>
+            <div>
+              <span className={`requirement-badge ${type}`}>
+                {type === 'explicit' && (
+                  <>
                     <FileText size={10} style={{ marginRight: '4px' }} />
                     Explicit AC
-                  </span>
-                </div>
-                <div className="requirement-text explicit">
-                  {cleanText}
-                </div>
-              </div>
-            );
-          }
-
-          // Fallback line rendering
-          return (
-            <div key={index} className="requirement-fallback">
-              {line}
+                  </>
+                )}
+                {type === 'implicit' && (
+                  <>
+                    <Sparkles size={10} style={{ marginRight: '4px' }} />
+                    Implicit (AI Enriched)
+                  </>
+                )}
+                {type === 'enriched' && (
+                  <>
+                    <Layers size={10} style={{ marginRight: '4px' }} />
+                    Enriched AC
+                  </>
+                )}
+              </span>
             </div>
-          );
-        })}
+            <div className="requirement-text">
+              {text}
+            </div>
+          </div>
+        ))}
       </div>
     );
+  };
+
+  const getTabBtnStyle = (tabName) => {
+    const isActive = activeTab === tabName;
+    if (!isActive) {
+      return styles.tabBtn;
+    }
+
+    let activeBg = 'rgba(99, 102, 241, 0.25)';
+    let activeBorder = 'rgba(99, 102, 241, 0.40)';
+    let activeShadow = 'rgba(99, 102, 241, 0.15)';
+
+    if (tabName === 'implicit') {
+      activeBg = 'rgba(6, 182, 212, 0.25)';
+      activeBorder = 'rgba(6, 182, 212, 0.40)';
+      activeShadow = 'rgba(6, 182, 212, 0.15)';
+    } else if (tabName === 'enriched') {
+      activeBg = 'rgba(168, 85, 247, 0.25)';
+      activeBorder = 'rgba(168, 85, 247, 0.40)';
+      activeShadow = 'rgba(168, 85, 247, 0.15)';
+    }
+
+    return {
+      ...styles.tabBtn,
+      fontWeight: '700',
+      color: '#fff',
+      background: activeBg,
+      border: `1px solid ${activeBorder}`,
+      boxShadow: `0 2px 10px ${activeShadow}`,
+    };
   };
 
   return (
@@ -150,13 +212,38 @@ export default function ModuleOneCard({ data, status }) {
           </div>
         </div>
 
-        <div className="req-box" style={{ borderColor: 'rgba(99, 102, 241, 0.25)', background: 'rgba(99, 102, 241, 0.03)' }}>
-          <div className="req-box-header" style={{ color: '#a5b4fc' }}>
-            <span>Enriched Verifiable Specification</span>
-            <Sparkles size={12} />
+        <div className="req-box" style={{ borderColor: 'rgba(99, 102, 241, 0.25)', background: 'rgba(99, 102, 241, 0.03)', display: 'flex', flexDirection: 'column' }}>
+          <div className="req-box-header" style={{ color: '#a5b4fc', display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'stretch', marginBottom: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+              <span>Enriched Verifiable Specification</span>
+              <Sparkles size={12} />
+            </div>
+            <div className="ac-tabs" style={styles.tabContainer}>
+              <button 
+                type="button"
+                style={getTabBtnStyle('explicit')} 
+                onClick={() => setActiveTab('explicit')}
+              >
+                Explicit ({finalExplicit.length})
+              </button>
+              <button 
+                type="button"
+                style={getTabBtnStyle('implicit')} 
+                onClick={() => setActiveTab('implicit')}
+              >
+                Implicit ({finalImplicit.length})
+              </button>
+              <button 
+                type="button"
+                style={getTabBtnStyle('enriched')} 
+                onClick={() => setActiveTab('enriched')}
+              >
+                Enriched ({finalEnriched.length})
+              </button>
+            </div>
           </div>
           <div className="req-content" style={{ padding: 0 }}>
-            {renderEnrichedRequirement(enrichedRequirement)}
+            {renderSelectedACList()}
           </div>
         </div>
       </div>
@@ -268,5 +355,27 @@ const styles = {
     fontSize: '13px',
     color: 'var(--color-text-muted)',
     maxWidth: '360px',
+  },
+  tabContainer: {
+    display: 'flex',
+    gap: '6px',
+    background: 'rgba(255, 255, 255, 0.03)',
+    padding: '4px',
+    borderRadius: '8px',
+    border: '1px solid rgba(255, 255, 255, 0.05)',
+  },
+  tabBtn: {
+    flex: 1,
+    padding: '6px 12px',
+    fontSize: '11px',
+    fontWeight: '600',
+    color: 'var(--color-text-secondary)',
+    background: 'transparent',
+    border: '1px solid transparent',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    transition: 'var(--transition-smooth)',
+    textAlign: 'center',
+    outline: 'none',
   },
 };

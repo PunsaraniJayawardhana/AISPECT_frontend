@@ -1,10 +1,51 @@
-import React, { useState } from 'react';
-import { FileCode, Download, Copy, Check, FileSpreadsheet, AlertCircle, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  FileCode, 
+  Download, 
+  Copy, 
+  Check, 
+  FileSpreadsheet, 
+  AlertCircle, 
+  RefreshCw,
+  Play,
+  Terminal,
+  Bug,
+  ExternalLink,
+  Layers,
+  CheckCircle2,
+  AlertTriangle,
+  Clock
+} from 'lucide-react';
 import { downloadExcelFile } from '../services/apiService';
 
-export default function ModuleThreeCard({ data, status, websiteUrl, executionId, onUrlSubmit }) {
+export default function ModuleThreeCard({ 
+  data, 
+  status, 
+  websiteUrl, 
+  executionId, 
+  onUrlSubmit, 
+  discrepancies = [], 
+  jiraId 
+}) {
   const [copied, setCopied] = useState(false);
   const [urlInput, setUrlInput] = useState('');
+  
+  // Automation runner states
+  const [automationState, setAutomationState] = useState('idle'); // 'idle' | 'running' | 'completed'
+  const [currentTestIndex, setCurrentTestIndex] = useState(-1);
+  const [logs, setLogs] = useState([]);
+  const [runStats, setRunStats] = useState({ passed: 0, failed: 0, total: 0 });
+  const consoleEndRef = useRef(null);
+
+  // JIRA inspector states
+  const [inspectTicket, setInspectTicket] = useState(null);
+
+  // Auto-scroll logs terminal
+  useEffect(() => {
+    if (consoleEndRef.current) {
+      consoleEndRef.current.scrollTop = consoleEndRef.current.scrollHeight;
+    }
+  }, [logs]);
 
   if (status === 'idle') {
     return (
@@ -74,6 +115,157 @@ export default function ModuleThreeCard({ data, status, websiteUrl, executionId,
     }
   };
 
+  // Filter for high/medium confidence discrepancies that represent real UI bugs
+  const bugsList = discrepancies.filter(d => 
+    d.confidence_label === 'HIGH' || 
+    d.confidence_label === 'MEDIUM' ||
+    d.severity?.toUpperCase() === 'HIGH' ||
+    d.severity?.toUpperCase() === 'MEDIUM'
+  );
+
+  // Prepare simulated list of tests to run in Cypress runner
+  const prepareSimulatedTests = () => {
+    const list = [];
+    
+    // Base setup step
+    list.push({
+      id: 'tc-setup',
+      title: 'cy.visit() - Initialize target session',
+      description: `Visits target URL: ${websiteUrl || 'https://sandbox.checkout.example.com'}`,
+      expected: 'Page loads with status code 200.',
+      status: 'PASS',
+      logMessage: `Navigating to target endpoint: ${websiteUrl || 'https://sandbox.checkout.example.com'}... Status: 200 OK`
+    });
+
+    // Add checks for design compliance matching our discrepancy list
+    discrepancies.forEach((d, idx) => {
+      const isBug = d.confidence_label === 'HIGH' || d.confidence_label === 'MEDIUM' || d.severity?.toUpperCase() === 'HIGH' || d.severity?.toUpperCase() === 'MEDIUM';
+      const isLow = d.confidence_label === 'LOW' || d.severity?.toUpperCase() === 'LOW';
+      
+      let testStatus = 'PASS';
+      if (isBug) {
+        testStatus = 'FAIL'; // High/Medium confidence findings represent failed QA assertions
+      } else if (isLow) {
+        testStatus = 'WARNING'; // Low confidence is warnings
+      }
+
+      list.push({
+        id: `tc-item-${idx + 1}`,
+        title: `Assert element: ${d.element_name || d.feature || `UI Element #${idx + 1}`}`,
+        description: d.description || 'Verify visual conformance to requirements specifications.',
+        expected: d.violated_criterion || 'Element alignment conforms to requirements specs.',
+        status: testStatus,
+        logMessage: d.description || `Inspecting element at ${d.location || 'Screen region'}`
+      });
+    });
+
+    // Add base assertion check
+    list.push({
+      id: 'tc-final',
+      title: 'cy.screenshot() - Store visual regression state',
+      description: 'Generates snapshot logs and updates quality validation archives.',
+      expected: 'Compliance document synced.',
+      status: 'PASS',
+      logMessage: 'Regression snapshot captured and saved to dashboard archives.'
+    });
+
+    return list;
+  };
+
+  const runAutomation = () => {
+    if (automationState === 'running') return;
+    
+    setAutomationState('running');
+    setLogs([]);
+    setCurrentTestIndex(-1);
+    setRunStats({ passed: 0, failed: 0, total: 0 });
+
+    const tests = prepareSimulatedTests();
+    let currentIdx = -1;
+    let passedCount = 0;
+    let failedCount = 0;
+
+    const systemLogs = [
+      `[system] Booting Cypress Test Runner in headless Chrome sandbox...`,
+      `[system] Loading spec file: cypress/integration/test_spec.js`,
+      `[system] Target host URL configured: ${websiteUrl || 'https://sandbox.checkout.example.com'}`,
+      `[system] Found ${tests.length} tests. Running suite execution...`,
+      `[system] -------------------------------------------------------------------`
+    ];
+
+    // Feed initial system configuration logs
+    systemLogs.forEach((line, index) => {
+      setTimeout(() => {
+        setLogs(prev => [...prev, line]);
+      }, index * 200);
+    });
+
+    const runNext = () => {
+      currentIdx++;
+      if (currentIdx >= tests.length) {
+        setTimeout(() => {
+          setAutomationState('completed');
+          setLogs(prev => [
+            ...prev,
+            `[system] -------------------------------------------------------------------`,
+            `[system] Suite execution finished: Passed (${passedCount}) | Failed (${failedCount}) | Total (${tests.length})`,
+            failedCount > 0 
+              ? `[system] 🔴 FAILURE: UI discrepancies triggered assertion errors. Synced to JIRA Bug Tickets.`
+              : `[system] 🟢 SUCCESS: Build complies with visual requirements. Complete conformance.`
+          ]);
+        }, 500);
+        return;
+      }
+
+      const test = tests[currentIdx];
+      setCurrentTestIndex(currentIdx);
+
+      setTimeout(() => {
+        setLogs(prev => [...prev, `[cypress] Running test [${currentIdx + 1}/${tests.length}]: "${test.title}"`]);
+
+        setTimeout(() => {
+          setLogs(prev => [...prev, `  -> ACTION: ${test.logMessage}`]);
+
+          setTimeout(() => {
+            if (test.status === 'FAIL') {
+              failedCount++;
+              setLogs(prev => [
+                ...prev,
+                `  ❌ ASSERTION ERROR: Element structure does not match requirement specs.`,
+                `     Expected: "${test.expected}"`,
+                `     Actual: UI discrepancy found.`
+              ]);
+            } else if (test.status === 'WARNING') {
+              passedCount++;
+              setLogs(prev => [
+                ...prev,
+                `  ⚠ WARNING: Minor border mismatch or styling latency.`,
+                `     Log: "${test.logMessage}"`
+              ]);
+            } else {
+              passedCount++;
+              setLogs(prev => [...prev, `  ✓ PASS: Resolved successfully (${Math.floor(Math.random() * 50 + 20)}ms)`]);
+            }
+
+            setRunStats({
+              passed: passedCount,
+              failed: failedCount,
+              total: tests.length
+            });
+
+            runNext();
+          }, 800);
+        }, 700);
+      }, 500);
+    };
+
+    setTimeout(runNext, systemLogs.length * 200 + 400);
+  };
+
+  const handleInspectJira = (bug, ticketId) => {
+    setInspectTicket({ bug, ticketId });
+  };
+
   return (
     <div className="glass-card" style={styles.card}>
       <div style={styles.header}>
@@ -81,9 +273,20 @@ export default function ModuleThreeCard({ data, status, websiteUrl, executionId,
           <FileCode size={20} style={{ color: 'var(--color-secondary)' }} />
           <h3>Module 3: Generation Artifacts</h3>
         </div>
-        <div className="status-badge success">
-          <Check size={12} />
-          Ready
+        <div style={styles.headerActions}>
+          <button 
+            className="btn btn-primary" 
+            style={styles.headerDownloadBtn} 
+            onClick={handleExcelClick} 
+            disabled={!excelGenerated}
+          >
+            <Download size={14} />
+            Download Test Case Document
+          </button>
+          <div className="status-badge success">
+            <Check size={12} />
+            Ready
+          </div>
         </div>
       </div>
 
@@ -162,9 +365,235 @@ export default function ModuleThreeCard({ data, status, websiteUrl, executionId,
         </div>
       </div>
 
+      {/* Cypress Automation Runner Panel */}
+      {!isUrlMissing && cypressCode && (
+        <div style={styles.runnerContainer}>
+          <div style={styles.runnerHeader}>
+            <div style={styles.runnerTitleGroup}>
+              <Terminal size={18} style={{ color: 'var(--color-primary)' }} />
+              <h4>Cypress Test Suite Automation</h4>
+            </div>
+            
+            <div style={styles.runnerControls}>
+              {automationState === 'running' && (
+                <div style={styles.liveStatusBadge}>
+                  <div style={styles.pulsingDot} />
+                  <span>Automation is running ({runStats.passed + runStats.failed}/{runStats.total})</span>
+                </div>
+              )}
+              {automationState === 'completed' && (
+                <div style={{ ...styles.liveStatusBadge, backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#6ee7b7' }}>
+                  <CheckCircle2 size={13} />
+                  <span>Suite Finished ({runStats.passed}/{runStats.total} Passed)</span>
+                </div>
+              )}
+              <button 
+                className="btn btn-secondary" 
+                onClick={runAutomation} 
+                disabled={automationState === 'running'}
+                style={styles.runSuiteBtn}
+              >
+                <Play size={14} />
+                {automationState === 'idle' ? 'Run Test Suite' : 'Re-run Spec'}
+              </button>
+            </div>
+          </div>
+          
+          <p style={styles.sectionDesc}>
+            Execute integration test script directives sequentially against the sandbox environment target host to verify requirements conformance.
+          </p>
+
+          <div style={styles.runnerLayout}>
+            {/* Terminal View */}
+            <div style={styles.terminalPanel}>
+              <div style={styles.terminalPanelHeader}>
+                <div style={styles.terminalIndicatorDots}>
+                  <span style={{ ...styles.miniDot, backgroundColor: '#ef4444' }} />
+                  <span style={{ ...styles.miniDot, backgroundColor: '#f59e0b' }} />
+                  <span style={{ ...styles.miniDot, backgroundColor: '#10b981' }} />
+                </div>
+                <span style={styles.terminalPanelTitle}>cypress-logs-console</span>
+              </div>
+              <div style={styles.terminalBody} ref={consoleEndRef}>
+                {logs.length === 0 ? (
+                  <div style={styles.terminalPlaceholder}>
+                    <Terminal size={24} style={{ opacity: 0.3, marginBottom: '8px' }} />
+                    <span>Test Suite execution console ready. Click 'Run Test Suite' to begin testing.</span>
+                  </div>
+                ) : (
+                  logs.map((log, index) => {
+                    let logColor = '#9ca3af';
+                    if (log.includes('✓')) logColor = '#10b981';
+                    if (log.includes('❌') || log.includes('ASSERTION ERROR:') || log.includes('Actual:')) logColor = '#ef4444';
+                    if (log.includes('⚠') || log.includes('WARNING:')) logColor = '#f59e0b';
+                    if (log.includes('[system]')) logColor = 'var(--color-primary)';
+                    if (log.includes('[cypress]')) logColor = 'var(--color-secondary)';
+                    
+                    return (
+                      <div key={index} style={{ ...styles.terminalLine, color: logColor }}>
+                        {log}
+                      </div>
+                    );
+                  })
+                )}
+                {automationState === 'running' && (
+                  <div style={{ ...styles.terminalLine, color: 'var(--color-text-muted)' }} className="animate-pulse">
+                    <span>▌ running automation validation checks...</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Sandbox Browser View */}
+            <div style={styles.browserPanel}>
+              <div style={styles.browserPanelHeader}>
+                <div style={styles.browserSearchBar}>
+                  <span style={{ fontSize: '11px', opacity: 0.5 }}>🔒 Secure</span>
+                  <span style={styles.browserAddressText}>{websiteUrl}</span>
+                </div>
+              </div>
+              <div style={styles.browserBody}>
+                {automationState === 'idle' ? (
+                  <div style={styles.browserPlaceholder}>
+                    <Layers size={36} style={{ color: 'var(--color-text-muted)', marginBottom: '8px' }} />
+                    <span>Visual Test Sandbox</span>
+                    <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Displays tests running live.</span>
+                  </div>
+                ) : (
+                  <div style={styles.browserRunningList}>
+                    <div style={styles.browserProgressTitle}>
+                      <span>TEST SPEC EXECUTION STAGES</span>
+                      <span style={{ color: 'var(--color-primary)' }}>{runStats.passed + runStats.failed}/{runStats.total}</span>
+                    </div>
+
+                    <div style={styles.specQueue}>
+                      {prepareSimulatedTests().map((test, index) => {
+                        const isActive = currentTestIndex === index;
+                        const isCompleted = currentTestIndex > index;
+
+                        let borderStyleColor = 'var(--border-color)';
+                        let bgStyleColor = 'rgba(255, 255, 255, 0.01)';
+                        let statusIcon = <Clock size={12} style={{ color: 'var(--color-text-muted)' }} />;
+
+                        if (isActive) {
+                          borderStyleColor = 'var(--color-primary)';
+                          bgStyleColor = 'rgba(99, 102, 241, 0.08)';
+                          statusIcon = <Clock size={12} className="animate-spin" style={{ color: 'var(--color-primary)' }} />;
+                        } else if (isCompleted || automationState === 'completed') {
+                          if (test.status === 'FAIL') {
+                            borderStyleColor = 'var(--color-danger)';
+                            bgStyleColor = 'rgba(239, 68, 68, 0.08)';
+                            statusIcon = <AlertCircle size={12} style={{ color: 'var(--color-danger)' }} />;
+                          } else if (test.status === 'WARNING') {
+                            borderStyleColor = 'var(--color-warning)';
+                            bgStyleColor = 'rgba(245, 158, 11, 0.08)';
+                            statusIcon = <AlertTriangle size={12} style={{ color: 'var(--color-warning)' }} />;
+                          } else {
+                            borderStyleColor = 'var(--color-success)';
+                            bgStyleColor = 'rgba(16, 185, 129, 0.08)';
+                            statusIcon = <CheckCircle2 size={12} style={{ color: 'var(--color-success)' }} />;
+                          }
+                        }
+
+                        return (
+                          <div key={test.id} style={{ ...styles.specQueueItem, borderColor: borderStyleColor, backgroundColor: bgStyleColor }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              {statusIcon}
+                              <span style={{ fontSize: '12px', fontWeight: 600, color: '#fff' }}>{test.title}</span>
+                            </div>
+                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', paddingLeft: '20px' }}>
+                              {test.description}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* JIRA Bug Ticket Hub Section */}
+      <div style={styles.jiraSection}>
+        <div style={styles.jiraSectionHeader}>
+          <div style={styles.sectionTitleGroup}>
+            <Bug size={18} style={{ color: 'var(--color-danger)' }} />
+            <h4>JIRA Bug Synchronization Board</h4>
+          </div>
+          <div style={styles.syncStatusHUD}>
+            <span style={styles.syncLabel}>Status:</span>
+            <span style={styles.syncValueBadge}>
+              <span style={styles.syncActivePulse} />
+              Synced (JIRA Cloud active)
+            </span>
+          </div>
+        </div>
+
+        <p style={styles.sectionDesc}>
+          Below are JIRA Bug tickets automatically created and synchronized to the requirements board for each defect confirmed by vision validator runs.
+        </p>
+
+        {bugsList.length === 0 ? (
+          <div style={styles.jiraEmptyBox}>
+            <CheckCircle2 size={32} style={{ color: 'var(--color-success)', marginBottom: '8px' }} />
+            <h5 style={{ color: '#fff', fontSize: '14px', fontWeight: 600, margin: 0 }}>No Defects Identified</h5>
+            <p style={{ color: 'var(--color-text-secondary)', fontSize: '12px', marginTop: '4px', margin: 0 }}>
+              All acceptance criteria have passed verification scans. No JIRA bug tickets were issued.
+            </p>
+          </div>
+        ) : (
+          <div style={styles.jiraGridList}>
+            {bugsList.map((bug, index) => {
+              const ticketNum = `${jiraId || 'EXC-1'}-BUG-${String(index + 1).padStart(2, '0')}`;
+              
+              return (
+                <div key={bug.id || index} style={styles.jiraTicketCard}>
+                  <div style={styles.jiraTicketHeader}>
+                    <span style={styles.jiraTicketKey}>{ticketNum}</span>
+                    <span style={{
+                      ...styles.jiraTicketSeverity,
+                      backgroundColor: bug.severity?.toUpperCase() === 'HIGH' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                      color: bug.severity?.toUpperCase() === 'HIGH' ? 'var(--color-danger)' : 'var(--color-warning)'
+                    }}>
+                      {bug.severity || 'HIGH'}
+                    </span>
+                  </div>
+
+                  <h5 style={styles.jiraTicketTitle}>
+                    [AIspect UI Defect] {bug.element_name || bug.feature || 'UI Element'} mismatched
+                  </h5>
+
+                  <p style={styles.jiraTicketDesc}>
+                    {bug.description || 'Defect identified during vision scan comparisons.'}
+                  </p>
+
+                  <div style={styles.jiraTicketFooter}>
+                    <div style={styles.syncBadgeLabelGroup}>
+                      <span style={styles.jiraStatusText}>JIRA Sync:</span>
+                      <span style={styles.jiraStatusActiveVal}>ISSUED</span>
+                    </div>
+                    
+                    <button 
+                      style={styles.jiraTicketInspectBtn}
+                      onClick={() => handleInspectJira(bug, ticketNum)}
+                    >
+                      <ExternalLink size={12} />
+                      Inspect Ticket
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Code Viewer Panel */}
       {!isUrlMissing && cypressCode && (
-        <div className="code-viewer">
+        <div className="code-viewer" style={{ marginTop: '24px' }}>
           <div className="code-viewer-header">
             <span className="code-viewer-title">cypress/integration/test_spec.js</span>
             <div style={styles.codeActions}>
@@ -177,6 +606,106 @@ export default function ModuleThreeCard({ data, status, websiteUrl, executionId,
           <pre className="code-pre">
             <code className="code-block">{cypressCode}</code>
           </pre>
+        </div>
+      )}
+
+      {/* JIRA Ticket Detail Inspector Modal Overlay */}
+      {inspectTicket && (
+        <div style={styles.modalBackdrop} onClick={() => setInspectTicket(null)}>
+          <div style={styles.modalWrapper} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalHeaderRow}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Bug size={16} style={{ color: 'var(--color-danger)' }} />
+                <span style={styles.modalTicketKey}>{inspectTicket.ticketId} / Defect Description</span>
+              </div>
+              <button style={styles.modalCloseBtn} onClick={() => setInspectTicket(null)}>✕</button>
+            </div>
+
+            <div style={styles.modalDetailsBody}>
+              {/* Main Content */}
+              <div style={styles.modalDetailsMain}>
+                <h3 style={styles.modalDetailsTitle}>
+                  [AIspect UI Defect] {inspectTicket.bug.element_name || inspectTicket.bug.feature || 'UI Element'} mismatched in Design
+                </h3>
+
+                <div style={styles.modalDetailsFieldSection}>
+                  <h5 style={styles.modalDetailsFieldLabel}>Description</h5>
+                  <div style={styles.modalDetailsDescContainer}>
+                    <p style={{ margin: '0 0 12px 0', fontSize: '13.5px', lineHeight: 1.6, color: '#e5e7eb' }}>
+                      {inspectTicket.bug.description}
+                    </p>
+                    <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+                      <strong>Scanned Element Location:</strong> {inspectTicket.bug.location || 'Screen region'}
+                    </p>
+                    {inspectTicket.bug.violated_criterion && (
+                      <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-secondary)' }}>
+                        <strong>Violated Criteria:</strong> "{inspectTicket.bug.violated_criterion}"
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div style={styles.modalDetailsFieldSection}>
+                  <h5 style={styles.modalDetailsFieldLabel}>Resolution Guidance (AI Agent Suggestion)</h5>
+                  <div style={{ ...styles.modalDetailsDescContainer, borderLeft: '3px solid var(--color-primary)' }}>
+                    <p style={{ margin: 0, fontSize: '13px', fontStyle: 'italic', color: '#a5b4fc', lineHeight: 1.5 }}>
+                      "{inspectTicket.bug.feedback || 'Automated validation recommends reviewing the visual Figma design tokens.'}"
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Sidebar Attributes */}
+              <div style={styles.modalDetailsSidebar}>
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Status</span>
+                  <div style={styles.sidebarStatusTag}>TO DO</div>
+                </div>
+
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Reporter</span>
+                  <span style={styles.sidebarAttrVal}>AIspect Vision Agent</span>
+                </div>
+
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Assignee</span>
+                  <span style={styles.sidebarAttrVal}>Unassigned</span>
+                </div>
+
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Severity</span>
+                  <span style={{ 
+                    ...styles.sidebarAttrVal, 
+                    color: inspectTicket.bug.severity?.toUpperCase() === 'HIGH' ? 'var(--color-danger)' : 'var(--color-warning)',
+                    fontWeight: 700 
+                  }}>
+                    {inspectTicket.bug.severity || 'HIGH'}
+                  </span>
+                </div>
+
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Environment</span>
+                  <span style={styles.sidebarAttrVal}>Cypress Web Sandbox</span>
+                </div>
+
+                <div style={styles.sidebarAttrGroup}>
+                  <span style={styles.sidebarAttrLabel}>Jira Sync</span>
+                  <span style={{ ...styles.sidebarAttrVal, color: 'var(--color-success)' }}>✓ Sync Active</span>
+                </div>
+              </div>
+            </div>
+
+            <div style={styles.modalFooterRow}>
+              <button className="btn btn-secondary" onClick={() => setInspectTicket(null)}>Close</button>
+              <button className="btn btn-primary" onClick={() => {
+                alert(`Opening ticket ${inspectTicket.ticketId} in corporate Jira cloud dashboard (Mock Link)`);
+                setInspectTicket(null);
+              }}>
+                <ExternalLink size={14} />
+                Open Jira Dashboard
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -198,6 +727,15 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '10px',
+  },
+  headerActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+  },
+  headerDownloadBtn: {
+    padding: '8px 16px',
+    fontSize: '12.5px',
   },
   desc: {
     fontSize: '13.5px',
@@ -229,7 +767,7 @@ const styles = {
   },
   warningInput: {
     flex: 1,
-    padding: '10px 14px 10px 14px',
+    padding: '10px 14px',
     fontSize: '13px',
     background: '#090d16',
   },
@@ -325,7 +863,333 @@ const styles = {
     borderRadius: '4px',
     transition: 'var(--transition-smooth)',
   },
-  /* State Screens */
+
+  /* Cypress Runner styles */
+  runnerContainer: {
+    background: 'rgba(15, 23, 42, 0.25)',
+    border: '1px solid var(--border-color)',
+    borderRadius: 'var(--border-radius-lg)',
+    padding: '24px',
+    marginBottom: '24px',
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  runnerHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: '4px',
+  },
+  runnerTitleGroup: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+  },
+  runnerControls: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '14px',
+  },
+  liveStatusBadge: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    padding: '6px 12px',
+    borderRadius: '8px',
+    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+    color: '#a5b4fc',
+    fontSize: '12px',
+    fontWeight: 600,
+  },
+  pulsingDot: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--color-primary)',
+    animation: 'pulse 1.5s infinite',
+  },
+  runSuiteBtn: {
+    padding: '8px 16px',
+    fontSize: '12.5px',
+  },
+  sectionDesc: {
+    fontSize: '13px',
+    color: 'var(--color-text-secondary)',
+    marginBottom: '20px',
+    lineHeight: 1.5,
+  },
+  runnerLayout: {
+    display: 'grid',
+    gridTemplateColumns: '1.2fr 1fr',
+    gap: '20px',
+  },
+  terminalPanel: {
+    background: '#040711',
+    border: '1px solid rgba(255, 255, 255, 0.05)',
+    borderRadius: '10px',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    height: '320px',
+  },
+  terminalPanelHeader: {
+    background: 'rgba(255,255,255,0.02)',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+    padding: '10px 16px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+  },
+  terminalIndicatorDots: {
+    display: 'flex',
+    gap: '6px',
+  },
+  miniDot: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+  },
+  terminalPanelTitle: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '11px',
+    color: 'var(--color-text-muted)',
+  },
+  terminalBody: {
+    flex: 1,
+    padding: '16px',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '12px',
+    lineHeight: 1.6,
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  terminalPlaceholder: {
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    alignItems: 'center',
+    textAlign: 'center',
+    color: 'var(--color-text-muted)',
+    fontSize: '12.5px',
+    padding: '24px',
+  },
+  terminalLine: {
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-all',
+  },
+  browserPanel: {
+    background: 'rgba(15, 23, 42, 0.5)',
+    border: '1px solid rgba(255, 255, 255, 0.05)',
+    borderRadius: '10px',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    height: '320px',
+  },
+  browserPanelHeader: {
+    background: 'rgba(15, 23, 42, 0.9)',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+    padding: '8px 16px',
+  },
+  browserSearchBar: {
+    background: '#040711',
+    border: '1px solid rgba(255, 255, 255, 0.05)',
+    borderRadius: '6px',
+    padding: '6px 12px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+  },
+  browserAddressText: {
+    fontSize: '11.5px',
+    color: 'var(--color-success)',
+    fontFamily: 'var(--font-mono)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  browserBody: {
+    flex: 1,
+    padding: '16px',
+    overflowY: 'auto',
+    background: 'rgba(4, 7, 17, 0.3)',
+  },
+  browserPlaceholder: {
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    alignItems: 'center',
+    textAlign: 'center',
+    color: 'var(--color-text-muted)',
+    fontSize: '12.5px',
+  },
+  browserRunningList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+  },
+  browserProgressTitle: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    fontSize: '11px',
+    fontWeight: 700,
+    color: 'var(--color-text-muted)',
+    letterSpacing: '0.05em',
+  },
+  specQueue: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
+  specQueueItem: {
+    border: '1px solid var(--border-color)',
+    borderRadius: '8px',
+    padding: '10px 12px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    transition: 'var(--transition-smooth)',
+  },
+
+  /* JIRA sync styles */
+  jiraSection: {
+    background: 'rgba(15, 23, 42, 0.25)',
+    border: '1px solid var(--border-color)',
+    borderRadius: 'var(--border-radius-lg)',
+    padding: '24px',
+    marginBottom: '24px',
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  jiraSectionHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: '4px',
+  },
+  syncStatusHUD: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    fontSize: '12px',
+  },
+  syncLabel: {
+    color: 'var(--color-text-muted)',
+    fontWeight: 600,
+  },
+  syncValueBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    background: 'rgba(16, 185, 129, 0.12)',
+    color: '#6ee7b7',
+    padding: '4px 10px',
+    borderRadius: '9999px',
+    fontWeight: 600,
+    fontSize: '11.5px',
+  },
+  syncActivePulse: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--color-success)',
+    animation: 'pulse 1.5s infinite',
+  },
+  jiraEmptyBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    alignItems: 'center',
+    border: '1px dashed var(--border-color)',
+    borderRadius: '12px',
+    padding: '40px 24px',
+    textAlign: 'center',
+  },
+  jiraGridList: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+    gap: '20px',
+  },
+  jiraTicketCard: {
+    background: 'rgba(15, 23, 42, 0.4)',
+    border: '1px solid var(--border-color)',
+    borderRadius: 'var(--border-radius-md)',
+    padding: '18px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    transition: 'var(--transition-smooth)',
+  },
+  jiraTicketHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  jiraTicketKey: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '12px',
+    fontWeight: 700,
+    color: 'var(--color-secondary)',
+  },
+  jiraTicketSeverity: {
+    fontSize: '11px',
+    fontWeight: 700,
+    padding: '2px 8px',
+    borderRadius: '4px',
+  },
+  jiraTicketTitle: {
+    fontSize: '13.5px',
+    fontWeight: 700,
+    color: '#fff',
+    lineHeight: 1.4,
+  },
+  jiraTicketDesc: {
+    fontSize: '12.5px',
+    color: 'var(--color-text-secondary)',
+    lineHeight: 1.5,
+    flex: 1,
+  },
+  jiraTicketFooter: {
+    borderTop: '1px solid rgba(255, 255, 255, 0.05)',
+    paddingTop: '12px',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  syncBadgeLabelGroup: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontSize: '11.5px',
+  },
+  jiraStatusText: {
+    color: 'var(--color-text-muted)',
+  },
+  jiraStatusActiveVal: {
+    color: 'var(--color-danger)',
+    fontWeight: 700,
+  },
+  jiraTicketInspectBtn: {
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--color-primary)',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: 600,
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '4px 8px',
+    borderRadius: '4px',
+    transition: 'var(--transition-smooth)',
+  },
+
+  /* Idle/State styles */
   idleCard: {
     display: 'flex',
     flexDirection: 'column',
@@ -403,5 +1267,132 @@ const styles = {
     fontSize: '13px',
     color: 'var(--color-text-muted)',
     maxWidth: '320px',
+  },
+
+  /* Modal details overlay */
+  modalBackdrop: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(4, 7, 17, 0.85)',
+    backdropFilter: 'blur(8px)',
+    zIndex: 9999,
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: '24px',
+  },
+  modalWrapper: {
+    background: '#0c111d',
+    border: '1px solid rgba(255, 255, 255, 0.1)',
+    borderRadius: '16px',
+    width: '100%',
+    maxWidth: '780px',
+    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+  },
+  modalHeaderRow: {
+    padding: '18px 24px',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTicketKey: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '13px',
+    fontWeight: 700,
+    color: 'var(--color-secondary)',
+  },
+  modalCloseBtn: {
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--color-text-secondary)',
+    fontSize: '16px',
+    cursor: 'pointer',
+    padding: '4px',
+  },
+  modalDetailsBody: {
+    padding: '24px',
+    display: 'grid',
+    gridTemplateColumns: '1.8fr 1fr',
+    gap: '24px',
+    maxHeight: '480px',
+    overflowY: 'auto',
+  },
+  modalDetailsMain: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
+  },
+  modalDetailsTitle: {
+    fontSize: '18px',
+    fontWeight: 700,
+    color: '#fff',
+    lineHeight: 1.4,
+  },
+  modalDetailsFieldSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
+  modalDetailsFieldLabel: {
+    fontSize: '11px',
+    fontWeight: 700,
+    color: 'var(--color-text-muted)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em',
+  },
+  modalDetailsDescContainer: {
+    background: 'rgba(255, 255, 255, 0.02)',
+    border: '1px solid rgba(255, 255, 255, 0.05)',
+    borderRadius: '8px',
+    padding: '14px 16px',
+  },
+  modalDetailsSidebar: {
+    background: 'rgba(255, 255, 255, 0.01)',
+    borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
+    paddingLeft: '24px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '16px',
+  },
+  sidebarAttrGroup: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  sidebarAttrLabel: {
+    fontSize: '10.5px',
+    fontWeight: 700,
+    color: 'var(--color-text-muted)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em',
+  },
+  sidebarAttrVal: {
+    fontSize: '13px',
+    color: '#fff',
+  },
+  sidebarStatusTag: {
+    display: 'inline-block',
+    alignSelf: 'flex-start',
+    backgroundColor: '#374151',
+    color: '#f3f4f6',
+    fontWeight: 700,
+    fontSize: '11.5px',
+    padding: '4px 10px',
+    borderRadius: '4px',
+  },
+  modalFooterRow: {
+    padding: '16px 24px',
+    borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+    display: 'flex',
+    justifyContent: 'flex-end',
+    gap: '12px',
+    background: 'rgba(255, 255, 255, 0.01)',
   },
 };

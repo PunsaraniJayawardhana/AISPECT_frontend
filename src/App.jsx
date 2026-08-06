@@ -214,6 +214,8 @@ export default function App() {
                     websiteUrl={websiteUrl}
                     executionId={executionId}
                     onUrlSubmit={handleUpdateWebsiteUrl}
+                    discrepancies={module2Data?.discrepancies || []}
+                    jiraId={jiraId}
                   />
                 )}
               </>
@@ -233,6 +235,8 @@ export default function App() {
                     websiteUrl={websiteUrl}
                     executionId={executionId}
                     onUrlSubmit={handleUpdateWebsiteUrl}
+                    discrepancies={module2Data?.discrepancies || []}
+                    jiraId={jiraId}
                   />
                 )}
 

@@ -207,10 +207,35 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 
     if (moduleNumber === 1) {
       const enrichment = mockEnrichedRequirements[ticketKey] || defaultEnrichment;
+      
+      let explicit_ACs = [];
+      let implicit_ACs = [];
+      let enriched_ACs = [];
+
+      if (enrichment.enriched.includes('[Explicit]') || enrichment.enriched.includes('[Implicit]')) {
+        const lines = enrichment.enriched.split('\n');
+        lines.forEach(line => {
+          if (line.includes('[Explicit]')) {
+            explicit_ACs.push(line.replace(/^-\s*\[Explicit\]\s*/i, '').replace(/^\[Explicit\]\s*/i, '').trim());
+          } else if (line.includes('[Implicit]')) {
+            implicit_ACs.push(line.replace(/^-\s*\[Implicit\]\s*/i, '').replace(/^\[Implicit\]\s*/i, '').trim());
+          }
+        });
+        // If enriched_ACs is not generated, we can blend them or keep them empty
+        enriched_ACs = [...explicit_ACs, ...implicit_ACs];
+      } else {
+        explicit_ACs = [enrichment.original];
+        enriched_ACs = enrichment.enriched.split('\n').map(l => l.replace(/^\d+\.\s*/, '').trim()).filter(Boolean);
+        implicit_ACs = enriched_ACs.slice(2);
+      }
+
       return {
         status: 'success',
         scoreBefore: enrichment.scoreBefore,
         scoreAfter: enrichment.scoreAfter,
+        explicit_ACs,
+        implicit_ACs,
+        enriched_ACs,
         originalRequirement: enrichment.original,
         enrichedRequirement: enrichment.enriched
       };
@@ -316,16 +341,25 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
     const result = job.result || {};
 
     if (moduleNumber === 1) {
-      const originalRequirement = (result.explicit_ACs || []).join('\n');
-      const enrichedRequirement = [
-        ...(result.explicit_ACs || []).map((ac) => `- [Explicit] ${ac}`),
-        ...(result.implicit_ACs || []).map((ac) => `- [Implicit] ${ac}`)
-      ].join('\n');
+      const explicit_ACs = result.explicit_ACs || [];
+      const implicit_ACs = result.implicit_ACs || [];
+      const enriched_ACs = result.enriched_ACs || [];
+
+      const originalRequirement = explicit_ACs.join('\n');
+      const enrichedRequirement = enriched_ACs.length > 0
+        ? enriched_ACs.join('\n')
+        : [
+            ...explicit_ACs.map((ac) => `- [Explicit] ${ac}`),
+            ...implicit_ACs.map((ac) => `- [Implicit] ${ac}`)
+          ].join('\n');
 
       return {
         status: 'success',
         scoreBefore: Math.round((result.uvri_pre || 0) * 100),
         scoreAfter: Math.round((result.uvri_post || 0) * 100),
+        explicit_ACs,
+        implicit_ACs,
+        enriched_ACs,
         originalRequirement: originalRequirement || 'No requirements specified.',
         enrichedRequirement: enrichedRequirement || 'No enriched requirements generated.'
       };
@@ -488,7 +522,12 @@ export const downloadExcelFile = async (executionId) => {
     }
     if (result.implicit_ACs) {
       result.implicit_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Implicit (Enriched) AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+        rows += `"${result.story_key || ''}","Implicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+      });
+    }
+    if (result.enriched_ACs) {
+      result.enriched_ACs.forEach((ac) => {
+        rows += `"${result.story_key || ''}","Enriched AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
       });
     }
 

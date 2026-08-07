@@ -6,7 +6,7 @@
 
 // Toggle live backend integration vs local mock simulation
 let useMock = localStorage.getItem('aispect_use_mock') === 'true';
-let backendBaseUrl = localStorage.getItem('aispect_backend_url') || 'http://localhost:8000';
+let backendBaseUrl = (localStorage.getItem('aispect_backend_url') || 'http://localhost:8000').replace(/\/+$/, '');
 
 export const getApiConfig = () => ({
   useMock,
@@ -16,9 +16,9 @@ export const getApiConfig = () => ({
 export const setApiConfig = (mock, url) => {
   useMock = mock;
   localStorage.setItem('aispect_use_mock', String(mock));
-  if (url) {
-    backendBaseUrl = url;
-    localStorage.setItem('aispect_backend_url', url);
+  if (url !== undefined && url !== null) {
+    backendBaseUrl = url.replace(/\/+$/, '');
+    localStorage.setItem('aispect_backend_url', backendBaseUrl);
   }
 };
 

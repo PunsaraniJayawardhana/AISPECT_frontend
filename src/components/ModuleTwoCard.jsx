@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
 import { 
   Eye, 
-  HelpCircle, 
-  AlertCircle, 
   CheckCircle2, 
   AlertTriangle, 
-  Ban, 
-  ArrowUpRight, 
-  Filter, 
-  Layers, 
   ShieldAlert, 
   CheckSquare, 
   XSquare,
@@ -17,7 +11,7 @@ import {
   Clock
 } from 'lucide-react';
 
-export default function ModuleTwoCard({ data, status, customThreshold }) {
+export default function ModuleTwoCard({ data, status }) {
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW'
   const [reviewedIds, setReviewedIds] = useState(new Set());
 
@@ -69,23 +63,8 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
     );
   }
 
-  // 3. Skipped State (Below Threshold)
-  if (status === 'skipped') {
-    return (
-      <div className="glass-card" style={styles.skippedCard}>
-        <Ban size={36} style={styles.skippedIcon} />
-        <h4 style={styles.skippedTitle}>Module 2: Pipeline Halted</h4>
-        <p style={styles.skippedText}>
-          The UI discrepancy score failed to meet the required threshold of <strong>{customThreshold}%</strong>. Executions for Module 3 were automatically bypassed.
-        </p>
-      </div>
-    );
-  }
-
   // Extract response metrics
   const { 
-    score = 0, 
-    threshold = customThreshold || 70, 
     discrepancies = [], 
     highConfidence = [], 
     mediumConfidence = [], 
@@ -95,14 +74,15 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
     nPasses = 5
   } = data || {};
 
-  const isPassed = score >= threshold;
+  const highCount = highConfidence.length || discrepancies.filter(d => d.confidence_label === 'HIGH').length;
+  const medCount = mediumConfidence.length || discrepancies.filter(d => d.confidence_label === 'MEDIUM').length;
+  const validDiscrepancies = discrepancies.filter(d => d.confidence_label === 'HIGH' || d.confidence_label === 'MEDIUM');
 
-  // Filter items based on active tab
+  // Filter items based on active tab (Low confidence excluded completely from UI)
   const getFilteredItems = () => {
     if (activeTab === 'HIGH') return highConfidence.length > 0 ? highConfidence : discrepancies.filter(d => d.confidence_label === 'HIGH');
     if (activeTab === 'MEDIUM') return mediumConfidence.length > 0 ? mediumConfidence : discrepancies.filter(d => d.confidence_label === 'MEDIUM');
-    if (activeTab === 'LOW') return lowConfidence.length > 0 ? lowConfidence : discrepancies.filter(d => d.confidence_label === 'LOW');
-    return discrepancies;
+    return validDiscrepancies;
   };
 
   const filteredItems = getFilteredItems();
@@ -115,10 +95,6 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
       return next;
     });
   };
-
-  const highCount = highConfidence.length || discrepancies.filter(d => d.confidence_label === 'HIGH').length;
-  const medCount = mediumConfidence.length || discrepancies.filter(d => d.confidence_label === 'MEDIUM').length;
-  const lowCount = lowConfidence.length || discrepancies.filter(d => d.confidence_label === 'LOW').length;
 
   return (
     <div className="glass-card" style={styles.card}>
@@ -134,13 +110,13 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           </div>
         </div>
 
-        <div className={`status-badge ${isPassed ? 'success' : 'failed'}`}>
-          {isPassed ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
-          {isPassed ? 'Threshold Passed' : 'Threshold Failed'}
+        <div className="status-badge success">
+          <CheckCircle2 size={13} />
+          Discrepancies Analyzed
         </div>
       </div>
 
-      {/* Metric Summary Dashboard Cards (The 3 Confidence Levels + AC Split) */}
+      {/* Metric Summary Dashboard Cards (High & Medium Confidence) */}
       <div style={styles.summaryGrid}>
         {/* High Confidence Metric */}
         <div 
@@ -179,72 +155,6 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           <div style={{ ...styles.summaryVal, color: '#fbbf24' }}>{medCount}</div>
           <span style={styles.summarySub}>Needs QA Human Review</span>
         </div>
-
-        {/* Low Confidence Metric */}
-        <div 
-          style={{ 
-            ...styles.summaryCard, 
-            borderColor: activeTab === 'LOW' ? 'var(--color-text-muted)' : 'rgba(107, 114, 128, 0.25)',
-            background: activeTab === 'LOW' ? 'rgba(107, 114, 128, 0.12)' : 'rgba(107, 114, 128, 0.05)'
-          }}
-          onClick={() => setActiveTab('LOW')}
-          className="clickable"
-        >
-          <div style={styles.summaryCardHeader}>
-            <span style={{ ...styles.badgeDot, background: 'var(--color-text-muted)' }} />
-            <span style={styles.summaryTitle}>LOW / DISCARDED</span>
-            <span className="m2-confidence-badge low" style={{ marginLeft: 'auto' }}>&lt; 60%</span>
-          </div>
-          <div style={{ ...styles.summaryVal, color: '#9ca3af' }}>{lowCount}</div>
-          <span style={styles.summarySub}>Filtered Hallucinations</span>
-        </div>
-      </div>
-
-      {/* Threshold Progress Gauge */}
-      <div style={styles.thresholdGaugeBox}>
-        <div style={styles.gaugeHeader}>
-          <div>
-            <span style={styles.gaugeLabel}>CONFORMANCE SCORE</span>
-            <div style={{ ...styles.gaugeVal, color: isPassed ? 'var(--color-success)' : 'var(--color-danger)' }}>
-              {score}%
-            </div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <span style={styles.gaugeLabel}>REQUIRED THRESHOLD</span>
-            <div style={styles.gaugeVal}>{threshold}%</div>
-          </div>
-        </div>
-
-        <div className="progress-bar-container">
-          <div
-            style={{
-              position: 'absolute',
-              left: `${threshold}%`,
-              top: 0,
-              bottom: 0,
-              width: '2px',
-              backgroundColor: '#fff',
-              zIndex: 3,
-              boxShadow: '0 0 8px #fff'
-            }}
-            title={`Threshold: ${threshold}%`}
-          />
-          <div
-            className={`progress-bar-fill ${isPassed ? 'success' : 'warning'}`}
-            style={{ width: `${score}%` }}
-          />
-        </div>
-
-        <div style={styles.acSplitRow}>
-          <div style={styles.acPill}>
-            <Layers size={13} style={{ color: 'var(--color-secondary)' }} />
-            <span>Static ACs (Visually Validated): <strong>{staticACsCount}</strong></span>
-          </div>
-          <div style={styles.acPill}>
-            <ArrowUpRight size={13} style={{ color: 'var(--color-primary)' }} />
-            <span>Dynamic ACs (Deferred to M3): <strong>{dynamicACsCount}</strong></span>
-          </div>
-        </div>
       </div>
 
       {/* Filter Tabs */}
@@ -254,7 +164,7 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           onClick={() => setActiveTab('ALL')}
         >
           <span>All Findings</span>
-          <span className="m2-pill-count">{discrepancies.length}</span>
+          <span className="m2-pill-count">{validDiscrepancies.length}</span>
         </button>
 
         <button
@@ -274,14 +184,6 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           <span>Needs QA Review</span>
           <span className="m2-pill-count">{medCount}</span>
         </button>
-
-        <button
-          className={`m2-tab-btn ${activeTab === 'LOW' ? 'active' : ''}`}
-          onClick={() => setActiveTab('LOW')}
-        >
-          <span>Discarded</span>
-          <span className="m2-pill-count">{lowCount}</span>
-        </button>
       </div>
 
       {/* QA Feedback Text Cards for HIGH & MEDIUM Findings */}
@@ -290,7 +192,7 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           filteredItems.map((item, idx) => {
             const isHigh = item.confidence_label === 'HIGH';
             const isMed = item.confidence_label === 'MEDIUM';
-            const accentClass = isHigh ? 'high-accent' : isMed ? 'medium-accent' : 'low-accent';
+            const accentClass = isHigh ? 'high-accent' : 'medium-accent';
             const isReviewed = reviewedIds.has(item.id || idx);
 
             return (
@@ -343,24 +245,26 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
                     <span style={{ 
                       fontSize: '11px', 
                       fontWeight: 700, 
-                      color: item.severity === 'HIGH' ? '#fca5a5' : item.severity === 'MEDIUM' ? '#fde68a' : '#9ca3af' 
+                      color: item.severity === 'HIGH' ? '#fca5a5' : '#fde68a' 
                     }}>
-                      {item.severity || 'MEDIUM'}
+                      {item.severity || (isHigh ? 'HIGH' : 'MEDIUM')}
                     </span>
                   </div>
 
-                  <button
-                    onClick={() => toggleReview(item.id || idx)}
-                    style={{
-                      ...styles.reviewBtn,
-                      background: isReviewed ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                      color: isReviewed ? '#6ee7b7' : 'var(--color-text-secondary)',
-                      borderColor: isReviewed ? 'rgba(16, 185, 129, 0.3)' : 'var(--border-color)'
-                    }}
-                  >
-                    {isReviewed ? <CheckSquare size={14} /> : <XSquare size={14} />}
-                    <span>{isReviewed ? 'Reviewed by QA' : 'Mark as Reviewed'}</span>
-                  </button>
+                  {isMed && (
+                    <button
+                      onClick={() => toggleReview(item.id || idx)}
+                      style={{
+                        ...styles.reviewBtn,
+                        background: isReviewed ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.12)',
+                        color: isReviewed ? '#6ee7b7' : '#fbbf24',
+                        borderColor: isReviewed ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)'
+                      }}
+                    >
+                      {isReviewed ? <CheckSquare size={14} /> : <XSquare size={14} />}
+                      <span>{isReviewed ? 'Reviewed by QA' : 'Mark as QA Reviewed'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

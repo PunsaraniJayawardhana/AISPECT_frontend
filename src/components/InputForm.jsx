@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Play, Ticket, Globe, Percent, AlertCircle } from 'lucide-react';
+import { Play, Ticket, Globe, AlertCircle } from 'lucide-react';
 
 export default function InputForm({ onExecute, isLoading }) {
   const [jiraId, setJiraId] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
-  const [threshold, setThreshold] = useState(70);
   const [error, setError] = useState('');
 
   const handleSubmit = (e) => {
@@ -14,13 +13,13 @@ export default function InputForm({ onExecute, isLoading }) {
       return;
     }
     setError('');
-    onExecute({ jiraId: jiraId.trim(), websiteUrl: websiteUrl.trim(), threshold });
+    onExecute({ jiraId: jiraId.trim(), websiteUrl: websiteUrl.trim() });
   };
 
   return (
     <div className="glass-card" style={styles.card}>
       <h3 style={styles.title}>Start Test Execution</h3>
-      <p style={styles.subtitle}>Trigger automated requirement extraction and UI discrepancy analysis.</p>
+      <p style={styles.subtitle}>Trigger automated requirement enrichment, UI discrepancy analysis, and test generation.</p>
 
       {error && (
         <div style={styles.errorAlert}>
@@ -58,29 +57,6 @@ export default function InputForm({ onExecute, isLoading }) {
               disabled={isLoading}
             />
           </div>
-        </div>
-
-        <div className="form-group">
-          <div style={styles.thresholdHeader}>
-            <label className="form-label">UI Discrepancy Threshold</label>
-            <span style={styles.thresholdVal}>{threshold}%</span>
-          </div>
-          <div style={styles.sliderContainer}>
-            <Percent size={16} style={styles.sliderIcon} />
-            <input
-              type="range"
-              min="30"
-              max="95"
-              step="5"
-              style={styles.slider}
-              value={threshold}
-              onChange={(e) => setThreshold(Number(e.target.value))}
-              disabled={isLoading}
-            />
-          </div>
-          <span style={styles.thresholdHelp}>
-            Module 3 runs only if Module 2 score matches or exceeds this threshold.
-          </span>
         </div>
 
         <button

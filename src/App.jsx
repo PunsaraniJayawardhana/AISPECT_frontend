@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Navbar from './components/Navbar';
 import InputForm from './components/InputForm';
 import PipelineTracker from './components/PipelineTracker';
@@ -6,12 +6,11 @@ import ModuleOneCard from './components/ModuleOneCard';
 import ModuleTwoCard from './components/ModuleTwoCard';
 import ModuleThreeCard from './components/ModuleThreeCard';
 import { triggerExecution, fetchModuleStatus } from './services/apiService';
-import { Play, Sparkles, Eye, FileCode, CheckCircle, RefreshCw, FileText } from 'lucide-react';
+import { FileText } from 'lucide-react';
 
 export default function App() {
   const [jiraId, setJiraId] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
-  const [threshold, setThreshold] = useState(70);
   const [isLoading, setIsLoading] = useState(false);
   const [executionId, setExecutionId] = useState(null);
   
@@ -38,7 +37,7 @@ export default function App() {
   // Pipeline execution tracking states
   const [steps, setSteps] = useState([
     { id: 1, name: "Module 1: Requirement Enrichment", status: "idle", resultSummary: "" },
-    { id: 2, name: "Module 2: UI Discrepancy Scoring", status: "idle", resultSummary: "" },
+    { id: 2, name: "Module 2: UI Discrepancy Validation", status: "idle", resultSummary: "" },
     { id: 3, name: "Module 3: QA Artifacts Generation", status: "idle", resultSummary: "" }
   ]);
 
@@ -53,7 +52,7 @@ export default function App() {
   const resetPipelineStates = () => {
     setSteps([
       { id: 1, name: "Module 1: Requirement Enrichment", status: "idle", resultSummary: "" },
-      { id: 2, name: "Module 2: UI Discrepancy Scoring", status: "idle", resultSummary: "" },
+      { id: 2, name: "Module 2: UI Discrepancy Validation", status: "idle", resultSummary: "" },
       { id: 3, name: "Module 3: QA Artifacts Generation", status: "idle", resultSummary: "" }
     ]);
     setModule1Data(null);
@@ -62,17 +61,16 @@ export default function App() {
     setExecutionId(null);
   };
 
-  const handleExecute = async ({ jiraId: ticket, websiteUrl: url, threshold: thresh }) => {
+  const handleExecute = async ({ jiraId: ticket, websiteUrl: url }) => {
     setJiraId(ticket);
     setWebsiteUrl(url);
-    setThreshold(thresh);
     setIsLoading(true);
     resetPipelineStates();
     addToast(`Triggering execution for ticket ${ticket}...`, 'info');
 
     try {
       // Step 0: Register execution in backend
-      const initResult = await triggerExecution(ticket, url, thresh);
+      const initResult = await triggerExecution(ticket, url);
       setExecutionId(initResult.executionId);
       addToast(`Execution registered! ID: ${initResult.executionId}`, 'success');
 
@@ -80,7 +78,7 @@ export default function App() {
       updateStepStatus(0, 'running');
       setActiveStep(0);
       
-      const m1Result = await fetchModuleStatus(initResult.executionId, 1, ticket, url, thresh);
+      const m1Result = await fetchModuleStatus(initResult.executionId, 1, ticket, url);
       setModule1Data(m1Result);
       updateStepStatus(0, 'success', `Enriched (Score: ${m1Result.scoreAfter}%)`);
       addToast('Module 1: Requirements enriched successfully!', 'success');
@@ -89,27 +87,19 @@ export default function App() {
       updateStepStatus(1, 'running');
       setActiveStep(1);
       
-      const m2Result = await fetchModuleStatus(initResult.executionId, 2, ticket, url, thresh);
+      const m2Result = await fetchModuleStatus(initResult.executionId, 2, ticket, url);
       setModule2Data(m2Result);
-      const isPassed = m2Result.score >= thresh;
+      updateStepStatus(1, 'success', `Discrepancies Analyzed`);
+      addToast(`Module 2: UI Discrepancy Analysis complete`, 'success');
 
-      if (isPassed) {
-        updateStepStatus(1, 'success', `Passed (Score: ${m2Result.score}%)`);
-        addToast(`Module 2: Conformance score is ${m2Result.score}% (PASSED)`, 'success');
-
-        // Step 3: Start Module 3
-        updateStepStatus(2, 'running');
-        setActiveStep(2);
-        
-        const m3Result = await fetchModuleStatus(initResult.executionId, 3, ticket, url, thresh);
-        setModule3Data(m3Result);
-        updateStepStatus(2, 'success', 'Cypress & Excel Ready');
-        addToast('Module 3: Test cases and Cypress files generated!', 'success');
-      } else {
-        updateStepStatus(1, 'failed', `Halted (Score: ${m2Result.score}%)`);
-        updateStepStatus(2, 'skipped', `Bypassed (below ${thresh}%)`);
-        addToast(`Module 2: Score ${m2Result.score}% is below threshold (${thresh}%). Pipeline halted.`, 'warning');
-      }
+      // Step 3: Start Module 3 automatically
+      updateStepStatus(2, 'running');
+      setActiveStep(2);
+      
+      const m3Result = await fetchModuleStatus(initResult.executionId, 3, ticket, url);
+      setModule3Data(m3Result);
+      updateStepStatus(2, 'success', 'Cypress & Excel Ready');
+      addToast('Module 3: Test cases and Cypress files generated!', 'success');
     } catch (err) {
       console.error(err);
       addToast('Pipeline execution failed. Check console or URL configuration.', 'error');
@@ -130,7 +120,7 @@ export default function App() {
     addToast(`Re-generating Cypress spec for: ${newUrl}`, 'info');
     
     try {
-      const m3Result = await fetchModuleStatus(executionId, 3, jiraId, newUrl, threshold);
+      const m3Result = await fetchModuleStatus(executionId, 3, jiraId, newUrl);
       setModule3Data(m3Result);
       updateStepStatus(2, 'success', 'Cypress & Excel Ready');
       addToast('Module 3: Regenerated Cypress specs successfully!', 'success');
@@ -205,7 +195,7 @@ export default function App() {
                   <ModuleOneCard data={module1Data} status={steps[0].status} />
                 )}
                 {activeStep === 1 && (
-                  <ModuleTwoCard data={module2Data} status={steps[1].status} customThreshold={threshold} />
+                  <ModuleTwoCard data={module2Data} status={steps[1].status} />
                 )}
                 {activeStep === 2 && (
                   <ModuleThreeCard
@@ -224,7 +214,7 @@ export default function App() {
                   <ModuleOneCard data={module1Data} status={steps[0].status} />
                 )}
                 {(steps[1].status !== 'idle' || module2Data) && (
-                  <ModuleTwoCard data={module2Data} status={steps[1].status} customThreshold={threshold} />
+                  <ModuleTwoCard data={module2Data} status={steps[1].status} />
                 )}
                 {(steps[2].status !== 'idle' || module3Data) && (
                   <ModuleThreeCard

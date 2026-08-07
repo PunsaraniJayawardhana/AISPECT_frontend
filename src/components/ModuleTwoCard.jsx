@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
 import { 
   Eye, 
-  HelpCircle, 
-  AlertCircle, 
   CheckCircle2, 
   AlertTriangle, 
-  Ban, 
-  ArrowUpRight, 
-  Filter, 
-  Layers, 
   ShieldAlert, 
   CheckSquare, 
   XSquare,
@@ -17,7 +11,7 @@ import {
   Clock
 } from 'lucide-react';
 
-export default function ModuleTwoCard({ data, status, customThreshold }) {
+export default function ModuleTwoCard({ data, status }) {
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW'
   const [reviewedIds, setReviewedIds] = useState(new Set());
 
@@ -69,23 +63,8 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
     );
   }
 
-  // 3. Skipped State (Below Threshold)
-  if (status === 'skipped') {
-    return (
-      <div className="glass-card" style={styles.skippedCard}>
-        <Ban size={36} style={styles.skippedIcon} />
-        <h4 style={styles.skippedTitle}>Module 2: Pipeline Halted</h4>
-        <p style={styles.skippedText}>
-          The UI discrepancy score failed to meet the required threshold of <strong>{customThreshold}%</strong>. Executions for Module 3 were automatically bypassed.
-        </p>
-      </div>
-    );
-  }
-
   // Extract response metrics
   const { 
-    score = 0, 
-    threshold = customThreshold || 70, 
     discrepancies = [], 
     highConfidence = [], 
     mediumConfidence = [], 
@@ -94,8 +73,6 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
     dynamicACsCount = 2,
     nPasses = 5
   } = data || {};
-
-  const isPassed = score >= threshold;
 
   const highCount = highConfidence.length || discrepancies.filter(d => d.confidence_label === 'HIGH').length;
   const medCount = mediumConfidence.length || discrepancies.filter(d => d.confidence_label === 'MEDIUM').length;
@@ -133,9 +110,9 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           </div>
         </div>
 
-        <div className={`status-badge ${isPassed ? 'success' : 'failed'}`}>
-          {isPassed ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
-          {isPassed ? 'Threshold Passed' : 'Threshold Failed'}
+        <div className="status-badge success">
+          <CheckCircle2 size={13} />
+          Discrepancies Analyzed
         </div>
       </div>
 
@@ -177,53 +154,6 @@ export default function ModuleTwoCard({ data, status, customThreshold }) {
           </div>
           <div style={{ ...styles.summaryVal, color: '#fbbf24' }}>{medCount}</div>
           <span style={styles.summarySub}>Needs QA Human Review</span>
-        </div>
-      </div>
-
-      {/* Threshold Progress Gauge */}
-      <div style={styles.thresholdGaugeBox}>
-        <div style={styles.gaugeHeader}>
-          <div>
-            <span style={styles.gaugeLabel}>CONFORMANCE SCORE</span>
-            <div style={{ ...styles.gaugeVal, color: isPassed ? 'var(--color-success)' : 'var(--color-danger)' }}>
-              {score}%
-            </div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <span style={styles.gaugeLabel}>REQUIRED THRESHOLD</span>
-            <div style={styles.gaugeVal}>{threshold}%</div>
-          </div>
-        </div>
-
-        <div className="progress-bar-container">
-          <div
-            style={{
-              position: 'absolute',
-              left: `${threshold}%`,
-              top: 0,
-              bottom: 0,
-              width: '2px',
-              backgroundColor: '#fff',
-              zIndex: 3,
-              boxShadow: '0 0 8px #fff'
-            }}
-            title={`Threshold: ${threshold}%`}
-          />
-          <div
-            className={`progress-bar-fill ${isPassed ? 'success' : 'warning'}`}
-            style={{ width: `${score}%` }}
-          />
-        </div>
-
-        <div style={styles.acSplitRow}>
-          <div style={styles.acPill}>
-            <Layers size={13} style={{ color: 'var(--color-secondary)' }} />
-            <span>Static ACs (Visually Validated): <strong>{staticACsCount}</strong></span>
-          </div>
-          <div style={styles.acPill}>
-            <ArrowUpRight size={13} style={{ color: 'var(--color-primary)' }} />
-            <span>Dynamic ACs (Deferred to M3): <strong>{dynamicACsCount}</strong></span>
-          </div>
         </div>
       </div>
 

@@ -20,6 +20,18 @@ export default function ModuleOneCard({ data, status }) {
         <div style={styles.spinner} className="animate-spin" />
         <h4 style={styles.runningTitle}>Module 1 processing...</h4>
         <p style={styles.runningText}>Extracting requirements from the JIRA ticket and applying AI-driven enrichment models.</p>
+
+        {/* Live Multi-Step Tracker Progress */}
+        <div style={styles.liveProgressBox}>
+          <div style={styles.liveStepItemActive}>
+            <Clock size={14} className="animate-spin" style={{ color: 'var(--color-primary)' }} />
+            <span style={{ fontWeight: 700, color: '#fff' }}>Fetching Remote Requirements...</span>
+          </div>
+          <div style={styles.liveStepItemPending}>
+            <div style={styles.dotPending} />
+            <span>Refining and Structuring Acceptance Criteria</span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -219,23 +231,23 @@ export default function ModuleOneCard({ data, status }) {
               <Sparkles size={12} />
             </div>
             <div className="ac-tabs" style={styles.tabContainer}>
-              <button 
+              <button
                 type="button"
-                style={getTabBtnStyle('explicit')} 
+                style={getTabBtnStyle('explicit')}
                 onClick={() => setActiveTab('explicit')}
               >
                 Explicit ({finalExplicit.length})
               </button>
-              <button 
+              <button
                 type="button"
-                style={getTabBtnStyle('implicit')} 
+                style={getTabBtnStyle('implicit')}
                 onClick={() => setActiveTab('implicit')}
               >
                 Implicit ({finalImplicit.length})
               </button>
-              <button 
+              <button
                 type="button"
-                style={getTabBtnStyle('enriched')} 
+                style={getTabBtnStyle('enriched')}
                 onClick={() => setActiveTab('enriched')}
               >
                 Enriched ({finalEnriched.length})
@@ -355,6 +367,45 @@ const styles = {
     fontSize: '13px',
     color: 'var(--color-text-muted)',
     maxWidth: '360px',
+    marginBottom: '24px',
+  },
+  liveProgressBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    background: 'rgba(15, 23, 42, 0.6)',
+    border: '1px solid var(--border-color)',
+    borderRadius: 'var(--border-radius-md)',
+    padding: '16px 20px',
+    textAlign: 'left',
+    width: '100%',
+    maxWidth: '380px',
+    fontSize: '13px',
+  },
+  liveStepItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-text-secondary)',
+  },
+  liveStepItemActive: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-primary)',
+  },
+  liveStepItemPending: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-text-muted)',
+  },
+  dotPending: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    background: 'rgba(255, 255, 255, 0.2)',
+    marginLeft: '3px',
   },
   tabContainer: {
     display: 'flex',

@@ -34,6 +34,13 @@ export default function App() {
     }, 4000);
   };
 
+  const getToastColor = (type) => {
+    if (type === 'success') return 'var(--color-success)';
+    if (type === 'warning') return 'var(--color-warning)';
+    if (type === 'error') return 'var(--color-danger)';
+    return 'var(--color-primary)';
+  };
+
   // Pipeline execution tracking states
   const [steps, setSteps] = useState([
     { id: 1, name: "Module 1: Requirement Enrichment", status: "idle", resultSummary: "" },
@@ -86,20 +93,33 @@ export default function App() {
       // Step 2: Start Module 2
       updateStepStatus(1, 'running');
       setActiveStep(1);
-      
+
       const m2Result = await fetchModuleStatus(initResult.executionId, 2, ticket, url);
       setModule2Data(m2Result);
-      updateStepStatus(1, 'success', `Discrepancies Analyzed`);
-      addToast(`Module 2: UI Discrepancy Analysis complete`, 'success');
 
-      // Step 3: Start Module 3 automatically
-      updateStepStatus(2, 'running');
-      setActiveStep(2);
-      
-      const m3Result = await fetchModuleStatus(initResult.executionId, 3, ticket, url);
-      setModule3Data(m3Result);
-      updateStepStatus(2, 'success', 'Cypress & Excel Ready');
-      addToast('Module 3: Test cases and Cypress files generated!', 'success');
+      const threshold = Number(initResult.threshold ?? 70);
+      const isPassed = (m2Result?.score ?? 0) >= threshold;
+
+      if (isPassed) {
+        updateStepStatus(1, 'success', `Passed (Score: ${m2Result.score}%)`);
+        addToast(`Module 2: Conformance score is ${m2Result.score}% (PASSED)`, 'success');
+
+        // Step 3: Start Module 3 automatically
+        setModule3Data(null);
+        updateStepStatus(2, 'running');
+        setActiveStep(2);
+
+        const m3Result = await fetchModuleStatus(initResult.executionId, 3, ticket, url, threshold);
+        setModule3Data(m3Result);
+        updateStepStatus(2, 'success', 'Cypress & Excel Ready');
+        addToast('Module 3: Test cases and Cypress files generated!', 'success');
+      } else {
+        updateStepStatus(1, 'failed', `Below threshold (Score: ${m2Result.score}%)`);
+        addToast(`Module 2: Score ${m2Result.score}% is below threshold (${threshold}%).`, 'warning');
+        setModule3Data(null);
+        updateStepStatus(2, 'skipped', 'Bypassed');
+        addToast('Module 3: Skipped because Module 2 did not meet the required threshold.', 'warning');
+      }
     } catch (err) {
       console.error(err);
       addToast('Pipeline execution failed. Check console or URL configuration.', 'error');
@@ -116,6 +136,7 @@ export default function App() {
   const handleUpdateWebsiteUrl = async (newUrl) => {
     if (!executionId) return;
     setWebsiteUrl(newUrl);
+    setModule3Data(null);
     updateStepStatus(2, 'running');
     addToast(`Re-generating Cypress spec for: ${newUrl}`, 'info');
     
@@ -125,6 +146,7 @@ export default function App() {
       updateStepStatus(2, 'success', 'Cypress & Excel Ready');
       addToast('Module 3: Regenerated Cypress specs successfully!', 'success');
     } catch (err) {
+      console.error(err);
       updateStepStatus(2, 'failed', 'Regeneration Failed');
       addToast('Failed to regenerate Cypress automation code', 'error');
     }
@@ -165,6 +187,7 @@ export default function App() {
             {/* View Mode Controller */}
             <div style={styles.modeToggle}>
               <button
+                type="button"
                 style={{
                   ...styles.toggleBtn,
                   background: viewMode === 'tabbed' ? 'rgba(255,255,255,0.06)' : 'transparent',
@@ -175,6 +198,7 @@ export default function App() {
                 Active Step
               </button>
               <button
+                type="button"
                 style={{
                   ...styles.toggleBtn,
                   background: viewMode === 'full' ? 'rgba(255,255,255,0.06)' : 'transparent',
@@ -254,14 +278,7 @@ export default function App() {
                 width: 8,
                 height: 8,
                 borderRadius: '50%',
-                backgroundColor:
-                  toast.type === 'success'
-                    ? 'var(--color-success)'
-                    : toast.type === 'warning'
-                    ? 'var(--color-warning)'
-                    : toast.type === 'error'
-                    ? 'var(--color-danger)'
-                    : 'var(--color-primary)',
+                backgroundColor: getToastColor(toast.type),
               }}
             />
             <span>{toast.message}</span>

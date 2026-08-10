@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  FileCode, 
-  Download, 
-  Copy, 
-  Check, 
-  FileSpreadsheet, 
-  AlertCircle, 
+import {
+  FileCode,
+  Download,
+  Copy,
+  Check,
+  FileSpreadsheet,
+  AlertCircle,
   RefreshCw,
   Play,
   Terminal,
@@ -18,18 +18,32 @@ import {
 } from 'lucide-react';
 import { downloadExcelFile } from '../services/apiService';
 
-export default function ModuleThreeCard({ 
-  data, 
-  status, 
-  websiteUrl, 
-  executionId, 
-  onUrlSubmit, 
-  discrepancies = [], 
-  jiraId 
+const getNormalizedSeverity = (value) => {
+  const upper = (value || '').toUpperCase();
+  if (upper === 'HIGH' || upper === 'MEDIUM' || upper === 'LOW') return upper;
+  return 'HIGH';
+};
+
+const isHighOrMedium = (item = {}) => {
+  const confidence = (item.confidence_label || '').toUpperCase();
+  const severity = getNormalizedSeverity(item.severity);
+  return confidence === 'HIGH' || confidence === 'MEDIUM' || severity === 'HIGH' || severity === 'MEDIUM';
+};
+
+const makeFallbackTicketKey = (prefix, index) => `${prefix}-BUG-${String(index + 1).padStart(2, '0')}`;
+
+export default function ModuleThreeCard({
+  data,
+  status,
+  websiteUrl,
+  executionId,
+  onUrlSubmit,
+  discrepancies = [],
+  jiraId
 }) {
   const [copied, setCopied] = useState(false);
   const [urlInput, setUrlInput] = useState('');
-  
+
   // Automation runner states
   const [automationState, setAutomationState] = useState('idle'); // 'idle' | 'running' | 'completed'
   const [currentTestIndex, setCurrentTestIndex] = useState(-1);
@@ -47,6 +61,15 @@ export default function ModuleThreeCard({
     }
   }, [logs]);
 
+  // Clear local runtime state for fresh executions/regenerations
+  useEffect(() => {
+    setAutomationState('idle');
+    setCurrentTestIndex(-1);
+    setLogs([]);
+    setRunStats({ passed: 0, failed: 0, total: 0 });
+    setInspectTicket(null);
+  }, [executionId, data?.cypressCode]);
+
   if (status === 'idle') {
     return (
       <div className="glass-card" style={styles.idleCard}>
@@ -63,6 +86,22 @@ export default function ModuleThreeCard({
         <div style={styles.spinner} className="animate-spin" />
         <h4 style={styles.runningTitle}>Module 3 processing...</h4>
         <p style={styles.runningText}>Compiling test requirements, setting up selector chains, and constructing executable spec targets.</p>
+
+        {/* Live Multi-Step Tracker Progress */}
+        <div style={styles.liveProgressBox}>
+          <div style={styles.liveStepItem}>
+            <CheckCircle2 size={14} style={{ color: 'var(--color-success)' }} />
+            <span>Targeting Code Integration Artifacts</span>
+          </div>
+          <div style={styles.liveStepItemActive}>
+            <Clock size={14} className="animate-spin" style={{ color: 'var(--color-primary)' }} />
+            <span style={{ fontWeight: 700, color: '#fff' }}>Compiling Cypress & Spreadsheet Models...</span>
+          </div>
+          <div style={styles.liveStepItemPending}>
+            <div style={styles.dotPending} />
+            <span>Generating Code Packages</span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -79,7 +118,15 @@ export default function ModuleThreeCard({
     );
   }
 
-  const { cypressCode, excelGenerated } = data || {};
+  const {
+    cypressCode,
+    excelGenerated,
+    tests = [],
+    cypressResults = [],
+    bugsCreated = [],
+    testBreakdown = null,
+    storyKey = ''
+  } = data || {};
 
   // If the website URL is missing, prompt the user to provide it to generate Cypress tests
   const isUrlMissing = !websiteUrl;
@@ -101,7 +148,7 @@ export default function ModuleThreeCard({
     link.setAttribute("download", `cypress_test_spec.js`);
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
   };
 
   const handleExcelClick = () => {
@@ -115,18 +162,40 @@ export default function ModuleThreeCard({
     }
   };
 
-  // Filter for high/medium confidence discrepancies that represent real UI bugs
-  const bugsList = discrepancies.filter(d => 
-    d.confidence_label === 'HIGH' || 
-    d.confidence_label === 'MEDIUM' ||
-    d.severity?.toUpperCase() === 'HIGH' ||
-    d.severity?.toUpperCase() === 'MEDIUM'
+  const discrepancyMap = new Map(
+    discrepancies.map((item, index) => [
+      item.discrepancy_id || item.id || `${index + 1}`,
+      item
+    ])
   );
 
-  // Prepare simulated list of tests to run in Cypress runner
-  const prepareSimulatedTests = () => {
+  const liveBugsList = bugsCreated.map((bug, index) => {
+    const matched = discrepancyMap.get(bug.discrepancy_id) || {};
+    return {
+      ...matched,
+      id: matched.id || index + 1,
+      severity: getNormalizedSeverity(matched.severity || bug.severity),
+      element_name: matched.element_name || matched.feature || 'UI Element',
+      description: matched.description || 'Defect confirmed during live Cypress execution.',
+      ticketKey: bug.ticket_key || bug.ticketKey || makeFallbackTicketKey(jiraId || storyKey || 'EXC-1', index),
+      discrepancy_id: bug.discrepancy_id || matched.discrepancy_id,
+    };
+  });
+
+  const confidenceBugsList = discrepancies
+    .filter(isHighOrMedium)
+    .map((bug, index) => ({
+      ...bug,
+      severity: getNormalizedSeverity(bug.severity),
+      ticketKey: makeFallbackTicketKey(jiraId || storyKey || 'EXC-1', index),
+    }));
+
+  const bugsList = liveBugsList.length > 0 ? liveBugsList : confidenceBugsList;
+
+  // Prepare runner list from live execution metadata when available; fallback to discrepancy simulation.
+  const prepareRunnerTests = () => {
     const list = [];
-    
+
     // Base setup step
     list.push({
       id: 'tc-setup',
@@ -137,27 +206,66 @@ export default function ModuleThreeCard({
       logMessage: `Navigating to target endpoint: ${websiteUrl || 'https://sandbox.checkout.example.com'}... Status: 200 OK`
     });
 
-    // Add checks for design compliance matching our discrepancy list
-    discrepancies.forEach((d, idx) => {
-      const isBug = d.confidence_label === 'HIGH' || d.confidence_label === 'MEDIUM' || d.severity?.toUpperCase() === 'HIGH' || d.severity?.toUpperCase() === 'MEDIUM';
-      const isLow = d.confidence_label === 'LOW' || d.severity?.toUpperCase() === 'LOW';
-      
-      let testStatus = 'PASS';
-      if (isBug) {
-        testStatus = 'FAIL'; // High/Medium confidence findings represent failed QA assertions
-      } else if (isLow) {
-        testStatus = 'WARNING'; // Low confidence is warnings
+    let testList = [];
+    if (tests.length > 0) {
+      if (tests.some((item) => item.mode === 'defect_first')) {
+        testList = tests.filter((item) => item.mode === 'defect_first');
+      } else {
+        testList = tests;
       }
+    }
 
-      list.push({
-        id: `tc-item-${idx + 1}`,
-        title: `Assert element: ${d.element_name || d.feature || `UI Element #${idx + 1}`}`,
-        description: d.description || 'Verify visual conformance to requirements specifications.',
-        expected: d.violated_criterion || 'Element alignment conforms to requirements specs.',
-        status: testStatus,
-        logMessage: d.description || `Inspecting element at ${d.location || 'Screen region'}`
+    if (testList.length > 0) {
+      testList.forEach((test, idx) => {
+        const resultRow = cypressResults.find((result) => {
+          if (test.tc_id && result.tc_id && result.tc_id === test.tc_id) return true;
+          if (test.discrepancy_id && result.discrepancy_id && result.discrepancy_id === test.discrepancy_id) return true;
+          return false;
+        });
+
+        let testStatus = 'PASS';
+        if (resultRow) {
+          if (resultRow.confirmed_fault || resultRow.passed === false) {
+            testStatus = 'FAIL';
+          } else if (resultRow.passed === null || resultRow.passed === undefined) {
+            testStatus = 'WARNING';
+          }
+        }
+
+        list.push({
+          id: test.tc_id || `tc-item-${idx + 1}`,
+          title: (test.tc_id ? `${test.tc_id} - ` : '') + (test.scenario || test.title || 'Generated verification test'),
+          description: test.mode === 'coverage_first'
+            ? 'Coverage-first generated scenario from acceptance criteria.'
+            : 'Defect-first generated scenario prioritized by TPRI.',
+          expected: test.expected_result || test.expected || 'Expected behavior should match requirements.',
+          status: testStatus,
+          logMessage: resultRow?.scenario || test.scenario || `Running scenario ${idx + 1}`
+        });
       });
-    });
+    } else {
+      // Add checks for design compliance matching our discrepancy list
+      discrepancies.forEach((d, idx) => {
+        const isBug = isHighOrMedium(d);
+        const isLow = (d.confidence_label || '').toUpperCase() === 'LOW' || getNormalizedSeverity(d.severity) === 'LOW';
+
+        let testStatus = 'PASS';
+        if (isBug) {
+          testStatus = 'FAIL'; // High/Medium confidence findings represent failed QA assertions
+        } else if (isLow) {
+          testStatus = 'WARNING'; // Low confidence is warnings
+        }
+
+        list.push({
+          id: `tc-item-${idx + 1}`,
+          title: 'Assert element: ' + (d.element_name || d.feature || `UI Element #${idx + 1}`),
+          description: d.description || 'Verify visual conformance to requirements specifications.',
+          expected: d.violated_criterion || 'Element alignment conforms to requirements specs.',
+          status: testStatus,
+          logMessage: d.description || `Inspecting element at ${d.location || 'Screen region'}`
+        });
+      });
+    }
 
     // Add base assertion check
     list.push({
@@ -172,15 +280,17 @@ export default function ModuleThreeCard({
     return list;
   };
 
+  const runnerTests = prepareRunnerTests();
+
   const runAutomation = () => {
     if (automationState === 'running') return;
-    
+
     setAutomationState('running');
     setLogs([]);
     setCurrentTestIndex(-1);
     setRunStats({ passed: 0, failed: 0, total: 0 });
 
-    const tests = prepareSimulatedTests();
+    const tests = runnerTests;
     let currentIdx = -1;
     let passedCount = 0;
     let failedCount = 0;
@@ -189,6 +299,7 @@ export default function ModuleThreeCard({
       `[system] Booting Cypress Test Runner in headless Chrome sandbox...`,
       `[system] Loading spec file: cypress/integration/test_spec.js`,
       `[system] Target host URL configured: ${websiteUrl || 'https://sandbox.checkout.example.com'}`,
+      ...(testBreakdown ? [`[system] Live execution breakdown loaded for defect-first and coverage-first queues.`] : []),
       `[system] Found ${tests.length} tests. Running suite execution...`,
       `[system] -------------------------------------------------------------------`
     ];
@@ -209,7 +320,7 @@ export default function ModuleThreeCard({
             ...prev,
             `[system] -------------------------------------------------------------------`,
             `[system] Suite execution finished: Passed (${passedCount}) | Failed (${failedCount}) | Total (${tests.length})`,
-            failedCount > 0 
+            failedCount > 0
               ? `[system] 🔴 FAILURE: UI discrepancies triggered assertion errors. Synced to JIRA Bug Tickets.`
               : `[system] 🟢 SUCCESS: Build complies with visual requirements. Complete conformance.`
           ]);
@@ -274,10 +385,11 @@ export default function ModuleThreeCard({
           <h3>Module 3: Generation Artifacts</h3>
         </div>
         <div style={styles.headerActions}>
-          <button 
-            className="btn btn-primary" 
-            style={styles.headerDownloadBtn} 
-            onClick={handleExcelClick} 
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={styles.headerDownloadBtn}
+            onClick={handleExcelClick}
             disabled={!excelGenerated}
           >
             <Download size={14} />
@@ -337,7 +449,7 @@ export default function ModuleThreeCard({
             <p style={styles.artifactType}>Excel Spreadsheet (CSV Format)</p>
             <p style={styles.artifactDesc}>Includes full step descriptions, assertions, and mapping back to JIRA requirements.</p>
           </div>
-          <button className="btn btn-secondary" style={styles.downloadBtn} onClick={handleExcelClick} disabled={!excelGenerated}>
+          <button type="button" className="btn btn-secondary" style={styles.downloadBtn} onClick={handleExcelClick} disabled={!excelGenerated}>
             <Download size={16} />
             Download Excel
           </button>
@@ -354,6 +466,7 @@ export default function ModuleThreeCard({
             <p style={styles.artifactDesc}>Executable E2E script matching structural UI parameters defined in requirements.</p>
           </div>
           <button
+            type="button"
             className="btn btn-secondary"
             style={styles.downloadBtn}
             onClick={handleDownloadCypress}
@@ -373,7 +486,7 @@ export default function ModuleThreeCard({
               <Terminal size={18} style={{ color: 'var(--color-primary)' }} />
               <h4>Cypress Test Suite Automation</h4>
             </div>
-            
+
             <div style={styles.runnerControls}>
               {automationState === 'running' && (
                 <div style={styles.liveStatusBadge}>
@@ -387,9 +500,10 @@ export default function ModuleThreeCard({
                   <span>Suite Finished ({runStats.passed}/{runStats.total} Passed)</span>
                 </div>
               )}
-              <button 
-                className="btn btn-secondary" 
-                onClick={runAutomation} 
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={runAutomation}
                 disabled={automationState === 'running'}
                 style={styles.runSuiteBtn}
               >
@@ -398,7 +512,7 @@ export default function ModuleThreeCard({
               </button>
             </div>
           </div>
-          
+
           <p style={styles.sectionDesc}>
             Execute integration test script directives sequentially against the sandbox environment target host to verify requirements conformance.
           </p>
@@ -428,9 +542,9 @@ export default function ModuleThreeCard({
                     if (log.includes('⚠') || log.includes('WARNING:')) logColor = '#f59e0b';
                     if (log.includes('[system]')) logColor = 'var(--color-primary)';
                     if (log.includes('[cypress]')) logColor = 'var(--color-secondary)';
-                    
+
                     return (
-                      <div key={index} style={{ ...styles.terminalLine, color: logColor }}>
+                      <div key={`${index}-${log.slice(0, 20)}`} style={{ ...styles.terminalLine, color: logColor }}>
                         {log}
                       </div>
                     );
@@ -467,7 +581,7 @@ export default function ModuleThreeCard({
                     </div>
 
                     <div style={styles.specQueue}>
-                      {prepareSimulatedTests().map((test, index) => {
+                      {runnerTests.map((test, index) => {
                         const isActive = currentTestIndex === index;
                         const isCompleted = currentTestIndex > index;
 
@@ -547,8 +661,8 @@ export default function ModuleThreeCard({
         ) : (
           <div style={styles.jiraGridList}>
             {bugsList.map((bug, index) => {
-              const ticketNum = `${jiraId || 'EXC-1'}-BUG-${String(index + 1).padStart(2, '0')}`;
-              
+              const ticketNum = bug.ticketKey || makeFallbackTicketKey(jiraId || storyKey || 'EXC-1', index);
+
               return (
                 <div key={bug.id || index} style={styles.jiraTicketCard}>
                   <div style={styles.jiraTicketHeader}>
@@ -575,8 +689,9 @@ export default function ModuleThreeCard({
                       <span style={styles.jiraStatusText}>JIRA Sync:</span>
                       <span style={styles.jiraStatusActiveVal}>ISSUED</span>
                     </div>
-                    
-                    <button 
+
+                    <button
+                      type="button"
                       style={styles.jiraTicketInspectBtn}
                       onClick={() => handleInspectJira(bug, ticketNum)}
                     >
@@ -597,7 +712,7 @@ export default function ModuleThreeCard({
           <div className="code-viewer-header">
             <span className="code-viewer-title">cypress/integration/test_spec.js</span>
             <div style={styles.codeActions}>
-              <button style={styles.codeBtn} onClick={handleCopyCode} title="Copy code to clipboard">
+              <button type="button" style={styles.codeBtn} onClick={handleCopyCode} title="Copy code to clipboard">
                 {copied ? <Check size={14} style={{ color: 'var(--color-success)' }} /> : <Copy size={14} />}
                 <span>{copied ? 'Copied!' : 'Copy'}</span>
               </button>
@@ -618,7 +733,7 @@ export default function ModuleThreeCard({
                 <Bug size={16} style={{ color: 'var(--color-danger)' }} />
                 <span style={styles.modalTicketKey}>{inspectTicket.ticketId} / Defect Description</span>
               </div>
-              <button style={styles.modalCloseBtn} onClick={() => setInspectTicket(null)}>✕</button>
+              <button type="button" style={styles.modalCloseBtn} onClick={() => setInspectTicket(null)}>✕</button>
             </div>
 
             <div style={styles.modalDetailsBody}>
@@ -674,10 +789,10 @@ export default function ModuleThreeCard({
 
                 <div style={styles.sidebarAttrGroup}>
                   <span style={styles.sidebarAttrLabel}>Severity</span>
-                  <span style={{ 
-                    ...styles.sidebarAttrVal, 
+                  <span style={{
+                    ...styles.sidebarAttrVal,
                     color: inspectTicket.bug.severity?.toUpperCase() === 'HIGH' ? 'var(--color-danger)' : 'var(--color-warning)',
-                    fontWeight: 700 
+                    fontWeight: 700
                   }}>
                     {inspectTicket.bug.severity || 'HIGH'}
                   </span>
@@ -696,8 +811,8 @@ export default function ModuleThreeCard({
             </div>
 
             <div style={styles.modalFooterRow}>
-              <button className="btn btn-secondary" onClick={() => setInspectTicket(null)}>Close</button>
-              <button className="btn btn-primary" onClick={() => {
+              <button type="button" className="btn btn-secondary" onClick={() => setInspectTicket(null)}>Close</button>
+              <button type="button" className="btn btn-primary" onClick={() => {
                 alert(`Opening ticket ${inspectTicket.ticketId} in corporate Jira cloud dashboard (Mock Link)`);
                 setInspectTicket(null);
               }}>
@@ -1241,6 +1356,45 @@ const styles = {
     fontSize: '13px',
     color: 'var(--color-text-muted)',
     maxWidth: '360px',
+    marginBottom: '24px',
+  },
+  liveProgressBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    background: 'rgba(15, 23, 42, 0.6)',
+    border: '1px solid var(--border-color)',
+    borderRadius: 'var(--border-radius-md)',
+    padding: '16px 20px',
+    textAlign: 'left',
+    width: '100%',
+    maxWidth: '380px',
+    fontSize: '13px',
+  },
+  liveStepItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-text-secondary)',
+  },
+  liveStepItemActive: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-primary)',
+  },
+  liveStepItemPending: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--color-text-muted)',
+  },
+  dotPending: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    background: 'rgba(255, 255, 255, 0.2)',
+    marginLeft: '3px',
   },
   skippedCard: {
     display: 'flex',

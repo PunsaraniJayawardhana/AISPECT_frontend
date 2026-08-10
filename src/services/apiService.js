@@ -159,10 +159,70 @@ const defaultCypress = (url) => `describe('Dashboard Panel verification', () => 
   });
 });`;
 
+const normalizeWebsiteUrl = (websiteUrl) => {
+  if (!websiteUrl) return '';
+  return websiteUrl.startsWith('http') ? websiteUrl : `https://${websiteUrl}`;
+};
+
+const buildFallbackCypressCode = (tests = [], storyKey = 'EXC-1', websiteUrl = '') => {
+  if (tests.length > 0) {
+    const specHeader = `describe('Cypress Test Specification - Story ${storyKey}', () => {
+  beforeEach(() => {
+    cy.visit('${websiteUrl || 'https://example.com'}');
+  });\n`;
+
+    const specBody = tests.map((test, index) => `
+  it('Test Case ${index + 1}: ${test.title || test.element || test.scenario || 'Verify Feature'}', () => {
+    // Description: ${test.description || test.scenario || ''}
+    // Expected Result: ${test.expected || test.expected_result || ''}
+    cy.get('body').should('be.visible');
+  });`).join('\n');
+
+    return `${specHeader}${specBody}\n});`;
+  }
+
+  return `describe('Cypress Validation Suite - JIRA Story ${storyKey}', () => {
+  beforeEach(() => {
+    cy.visit('${websiteUrl || 'https://example.com'}');
+  });
+
+  it('verifies dashboard/screen rendered successfully', () => {
+    cy.get('body').should('be.visible');
+  });
+});`;
+};
+
+const normalizeLiveModule3Response = (result = {}, websiteUrl = '') => {
+  const tests = Array.isArray(result.tests) ? result.tests : [];
+  const cypressResults = Array.isArray(result.cypress_results) ? result.cypress_results : [];
+  const bugsCreated = Array.isArray(result.bugs_created) ? result.bugs_created : [];
+  const defectFirstTests = tests.filter((test) => test?.mode === 'defect_first');
+  const cypressScriptFromTests = defectFirstTests
+    .map((test) => test?.cypress_script)
+    .filter(Boolean)
+    .join('\n\n');
+
+  return {
+    status: 'success',
+    excelGenerated: tests.length > 0 || Boolean(result.exports?.docx) || Boolean(result.exports?.markdown),
+    excelDownloadUrl: '#',
+    cypressCode: cypressScriptFromTests || buildFallbackCypressCode(tests, result.story_key || 'EXC-1', websiteUrl),
+    tests,
+    cypressResults,
+    bugsCreated,
+    storyKey: result.story_key || '',
+    appUrl: result.app_url || websiteUrl || '',
+    navPath: result.nav_path || '',
+    exports: result.exports || {},
+    testBreakdown: result.test_breakdown || null,
+    isLiveData: true,
+  };
+};
+
 // Trigger execution of the tests for a JIRA ticket
 export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
   const ticketKey = jiraId.toUpperCase().trim();
-  const normalizedUrl = websiteUrl ? (websiteUrl.startsWith('http') ? websiteUrl : `https://${websiteUrl}`) : '';
+  const normalizedUrl = normalizeWebsiteUrl(websiteUrl);
 
   if (useMock) {
     // Generate simulated execution flow
@@ -207,7 +267,7 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 
     if (moduleNumber === 1) {
       const enrichment = mockEnrichedRequirements[ticketKey] || defaultEnrichment;
-      
+
       let explicit_ACs = [];
       let implicit_ACs = [];
       let enriched_ACs = [];
@@ -310,7 +370,16 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         status: 'success',
         excelGenerated: true,
         excelDownloadUrl: `${backendBaseUrl}/api/download/excel/${executionId}`,
-        cypressCode: genCypress(websiteUrl)
+        cypressCode: genCypress(websiteUrl),
+        tests: [],
+        cypressResults: [],
+        bugsCreated: [],
+        storyKey: ticketKey,
+        appUrl: websiteUrl || '',
+        navPath: '',
+        exports: {},
+        testBreakdown: null,
+        isLiveData: false,
       };
     }
   }
@@ -349,9 +418,9 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
       const enrichedRequirement = enriched_ACs.length > 0
         ? enriched_ACs.join('\n')
         : [
-            ...explicit_ACs.map((ac) => `- [Explicit] ${ac}`),
-            ...implicit_ACs.map((ac) => `- [Implicit] ${ac}`)
-          ].join('\n');
+          ...explicit_ACs.map((ac) => `- [Explicit] ${ac}`),
+          ...implicit_ACs.map((ac) => `- [Implicit] ${ac}`)
+        ].join('\n');
 
       return {
         status: 'success',
@@ -384,55 +453,55 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         };
       });
 
-      const highConf = result.high_confidence_discrepancies 
+      const highConf = result.high_confidence_discrepancies
         ? result.high_confidence_discrepancies.map((d, i) => ({
-            id: i + 1,
-            element_name: d.element_name || d.element || 'UI Element',
-            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
-            description: d.description || '',
-            location: d.location || d.screen_region || 'N/A',
-            confidence_index: d.confidence_index || 1.0,
-            confidence_label: 'HIGH',
-            identified_in_runs: d.identified_in_runs || 5,
-            n_passes: d.n_passes || 5,
-            severity: (d.severity || 'HIGH').toUpperCase(),
-            violated_criterion: d.violated_criterion || '',
-            feedback: d.feedback || d.description || ''
-          }))
+          id: i + 1,
+          element_name: d.element_name || d.element || 'UI Element',
+          discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+          description: d.description || '',
+          location: d.location || d.screen_region || 'N/A',
+          confidence_index: d.confidence_index || 1.0,
+          confidence_label: 'HIGH',
+          identified_in_runs: d.identified_in_runs || 5,
+          n_passes: d.n_passes || 5,
+          severity: (d.severity || 'HIGH').toUpperCase(),
+          violated_criterion: d.violated_criterion || '',
+          feedback: d.feedback || d.description || ''
+        }))
         : discrepancies.filter(d => d.confidence_label === 'HIGH');
 
       const medConf = result.medium_confidence_discrepancies
         ? result.medium_confidence_discrepancies.map((d, i) => ({
-            id: i + 1,
-            element_name: d.element_name || d.element || 'UI Element',
-            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
-            description: d.description || '',
-            location: d.location || d.screen_region || 'N/A',
-            confidence_index: d.confidence_index || 0.6,
-            confidence_label: 'MEDIUM',
-            identified_in_runs: d.identified_in_runs || 3,
-            n_passes: d.n_passes || 5,
-            severity: (d.severity || 'MEDIUM').toUpperCase(),
-            violated_criterion: d.violated_criterion || '',
-            feedback: d.feedback || d.description || ''
-          }))
+          id: i + 1,
+          element_name: d.element_name || d.element || 'UI Element',
+          discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+          description: d.description || '',
+          location: d.location || d.screen_region || 'N/A',
+          confidence_index: d.confidence_index || 0.6,
+          confidence_label: 'MEDIUM',
+          identified_in_runs: d.identified_in_runs || 3,
+          n_passes: d.n_passes || 5,
+          severity: (d.severity || 'MEDIUM').toUpperCase(),
+          violated_criterion: d.violated_criterion || '',
+          feedback: d.feedback || d.description || ''
+        }))
         : discrepancies.filter(d => d.confidence_label === 'MEDIUM');
 
       const lowConf = result.low_confidence_discrepancies
         ? result.low_confidence_discrepancies.map((d, i) => ({
-            id: i + 1,
-            element_name: d.element_name || d.element || 'UI Element',
-            discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
-            description: d.description || '',
-            location: d.location || d.screen_region || 'N/A',
-            confidence_index: d.confidence_index || 0.4,
-            confidence_label: 'LOW',
-            identified_in_runs: d.identified_in_runs || 2,
-            n_passes: d.n_passes || 5,
-            severity: (d.severity || 'LOW').toUpperCase(),
-            violated_criterion: d.violated_criterion || '',
-            feedback: d.feedback || d.description || ''
-          }))
+          id: i + 1,
+          element_name: d.element_name || d.element || 'UI Element',
+          discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+          description: d.description || '',
+          location: d.location || d.screen_region || 'N/A',
+          confidence_index: d.confidence_index || 0.4,
+          confidence_label: 'LOW',
+          identified_in_runs: d.identified_in_runs || 2,
+          n_passes: d.n_passes || 5,
+          severity: (d.severity || 'LOW').toUpperCase(),
+          violated_criterion: d.violated_criterion || '',
+          feedback: d.feedback || d.description || ''
+        }))
         : discrepancies.filter(d => d.confidence_label === 'LOW');
 
       // Calculate score based on discrepancies (fewer FAILS = higher score)
@@ -451,38 +520,7 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         nPasses: 5
       };
     } else if (moduleNumber === 3) {
-      let cypressCode = "";
-      if (result.tests && result.tests.length > 0) {
-        const specHeader = `describe('Cypress Test Specification - Story ${result.story_key || 'EXC-1'}', () => {
-  beforeEach(() => {
-    cy.visit('${websiteUrl || 'https://example.com'}');
-  });\n`;
-        const specBody = result.tests.map((test, index) => `
-  it('Test Case ${index + 1}: ${test.title || test.element || 'Verify Feature'}', () => {
-    // Description: ${test.description || ''}
-    // Expected Result: ${test.expected || ''}
-    cy.get('body').should('be.visible');
-  });`).join('\n');
-        const specFooter = `\n});`;
-        cypressCode = specHeader + specBody + specFooter;
-      } else {
-        cypressCode = `describe('Cypress Validation Suite - JIRA Story ${result.story_key || 'EXC-1'}', () => {
-  beforeEach(() => {
-    cy.visit('${websiteUrl || 'https://example.com'}');
-  });
-
-  it('verifies dashboard/screen rendered successfully', () => {
-    cy.get('body').should('be.visible');
-  });
-});`;
-      }
-
-      return {
-        status: 'success',
-        excelGenerated: true,
-        excelDownloadUrl: '#',
-        cypressCode
-      };
+      return normalizeLiveModule3Response(result, websiteUrl);
     }
   } catch (error) {
     console.error(`Error polling backend job status:`, error);
@@ -512,27 +550,38 @@ export const downloadExcelFile = async (executionId) => {
     const job = await response.json();
     const result = job.result || {};
 
-    const headers = "Story Key,Requirement Type,Content,Screen Type\n";
+    const headers = "JIRA ID,Requirement Title,Verification Criteria,Test Case Description,Expected Result\n";
     let rows = "";
 
-    if (result.explicit_ACs) {
-      result.explicit_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Explicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+    if (result.tests && result.tests.length > 0) {
+      result.tests.forEach((test) => {
+        const jiraId = result.story_key || executionId;
+        const reqTitle = (test.title || test.element || 'Verify Feature').replace(/"/g, '""');
+        const criteria = "N/A";
+        const desc = (test.description || '').replace(/"/g, '""');
+        const expected = (test.expected || '').replace(/"/g, '""');
+        rows += `"${jiraId}","${reqTitle}","${criteria}","${desc}","${expected}"\n`;
       });
-    }
-    if (result.implicit_ACs) {
-      result.implicit_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Implicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
-      });
-    }
-    if (result.enriched_ACs) {
-      result.enriched_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Enriched AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
-      });
+    } else {
+      if (result.explicit_ACs) {
+        result.explicit_ACs.forEach((ac) => {
+          rows += `"${result.story_key || executionId}","Explicit AC","${ac.replace(/"/g, '""')}","N/A","N/A"\n`;
+        });
+      }
+      if (result.implicit_ACs) {
+        result.implicit_ACs.forEach((ac) => {
+          rows += `"${result.story_key || executionId}","Implicit AC","${ac.replace(/"/g, '""')}","N/A","N/A"\n`;
+        });
+      }
+      if (result.enriched_ACs) {
+        result.enriched_ACs.forEach((ac) => {
+          rows += `"${result.story_key || executionId}","Enriched AC","${ac.replace(/"/g, '""')}","N/A","N/A"\n`;
+        });
+      }
     }
 
     if (rows === "") {
-      rows = `"${result.story_key || executionId}","N/A","No requirements found","${result.screen_type || 'N/A'}"\n`;
+      rows = `"${result.story_key || executionId}","N/A","N/A","No test cases found","N/A"\n`;
     }
 
     const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });

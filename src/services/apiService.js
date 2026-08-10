@@ -159,6 +159,21 @@ const defaultCypress = (url) => `describe('Dashboard Panel verification', () => 
   });
 });`;
 
+export const fetchActiveThreshold = async () => {
+  if (useMock) {
+    return 72.1;
+  }
+  try {
+    const response = await fetch(`${backendBaseUrl}/api/stories/threshold`);
+    if (!response.ok) throw new Error('Failed to fetch threshold');
+    const data = await response.json();
+    return Math.round(data.threshold * 1000) / 10; // e.g. 72.1
+  } catch (error) {
+    console.error('Error fetching active threshold:', error);
+    return 72.1; // fallback
+  }
+};
+
 // Trigger execution of the tests for a JIRA ticket
 export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
   const ticketKey = jiraId.toUpperCase().trim();
@@ -233,8 +248,26 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         implicit_ACs = enriched_ACs.slice(2);
       }
 
+      const isRejected = ticketKey.includes('REJECT');
+      if (isRejected) {
+        return {
+          status: 'success',
+          rejected: true,
+          reason: `UVRI pre-enrichment score (35.0%) is less than the active threshold (72.1%)`,
+          threshold: 0.721,
+          scoreBefore: 35,
+          scoreAfter: 35,
+          explicit_ACs: [enrichment.original],
+          implicit_ACs: [],
+          enriched_ACs: [enrichment.original],
+          originalRequirement: enrichment.original,
+          enrichedRequirement: enrichment.original
+        };
+      }
+
       return {
         status: 'success',
+        rejected: false,
         scoreBefore: enrichment.scoreBefore,
         scoreAfter: enrichment.scoreAfter,
         explicit_ACs,
@@ -363,6 +396,9 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 
       return {
         status: 'success',
+        rejected: result.rejected || false,
+        reason: result.reason || '',
+        threshold: result.threshold !== undefined ? result.threshold : null,
         scoreBefore: Math.round((result.uvri_pre || 0) * 100),
         scoreAfter: Math.round((result.uvri_post || 0) * 100),
         explicit_ACs,

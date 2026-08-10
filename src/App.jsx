@@ -5,7 +5,7 @@ import PipelineTracker from './components/PipelineTracker';
 import ModuleOneCard from './components/ModuleOneCard';
 import ModuleTwoCard from './components/ModuleTwoCard';
 import ModuleThreeCard from './components/ModuleThreeCard';
-import { triggerExecution, fetchModuleStatus } from './services/apiService';
+import { triggerExecution, fetchModuleStatus, fetchActiveThreshold } from './services/apiService';
 import { FileText } from 'lucide-react';
 
 export default function App() {
@@ -22,6 +22,14 @@ export default function App() {
   const [module1Data, setModule1Data] = useState(null);
   const [module2Data, setModule2Data] = useState(null);
   const [module3Data, setModule3Data] = useState(null);
+
+  // Active Threshold
+  const [activeThreshold, setActiveThreshold] = useState(72.1);
+
+  const loadThreshold = async () => {
+    const thresh = await fetchActiveThreshold();
+    setActiveThreshold(thresh);
+  };
 
   // Toasts
   const [toasts, setToasts] = useState([]);
@@ -65,6 +73,7 @@ export default function App() {
 
   // On mount, auto-recover running execution if browser reloaded or hot-rebuild happened
   useEffect(() => {
+    loadThreshold();
     const savedId = localStorage.getItem('aispect_active_execution_id');
     const savedJira = localStorage.getItem('aispect_active_jira_id');
     const savedUrl = localStorage.getItem('aispect_active_website_url');
@@ -108,7 +117,7 @@ export default function App() {
         }
 
         // Dynamically extract and set Module 1 data if available
-        if (result.explicit_ACs || result.enriched_ACs) {
+        if (result.explicit_ACs || result.enriched_ACs || result.rejected) {
           const explicit_ACs = result.explicit_ACs || [];
           const implicit_ACs = result.implicit_ACs || [];
           const enriched_ACs = result.enriched_ACs || [];
@@ -122,6 +131,9 @@ export default function App() {
 
           setModule1Data({
             status: 'success',
+            rejected: result.rejected || false,
+            reason: result.reason || '',
+            threshold: result.threshold !== undefined ? result.threshold : null,
             scoreBefore: Math.round((result.uvri_pre || 0) * 100),
             scoreAfter: Math.round((result.uvri_post || 0) * 100),
             explicit_ACs,
@@ -209,8 +221,24 @@ export default function App() {
       updateStepStatus(0, 'running');
       setActiveStep(0);
 
-      const m1Result = await fetchModuleStatus(execId, 1, ticket, url, 70, handleProgress);
+      const m1Result = await fetchModuleStatus(execId, 1, ticket, url, activeThreshold, handleProgress);
       setModule1Data(m1Result);
+
+      if (m1Result.rejected) {
+        const displayThreshold = m1Result.threshold !== null && m1Result.threshold !== undefined
+          ? Math.round(m1Result.threshold * 1000) / 10
+          : activeThreshold;
+        updateStepStatus(0, 'skipped', `Rejected (Score: ${m1Result.scoreBefore}% < ${displayThreshold}%)`);
+        updateStepStatus(1, 'idle');
+        updateStepStatus(2, 'idle');
+        addToast('Ticket rejected: UVRI score is below threshold', 'warning');
+        localStorage.removeItem('aispect_active_execution_id');
+        localStorage.removeItem('aispect_active_jira_id');
+        localStorage.removeItem('aispect_active_website_url');
+        setIsLoading(false);
+        return;
+      }
+
       updateStepStatus(0, 'success', `Enriched (Score: ${m1Result.scoreAfter}%)`);
       addToast('Module 1: Requirements enriched successfully!', 'success');
 
@@ -290,12 +318,15 @@ export default function App() {
 
   return (
     <div className="app-container">
-      <Navbar onConfigChange={(cfg) => addToast(`Switched backend config: ${cfg.useMock ? 'Mock' : 'Live'} Mode`, 'info')} />
+      <Navbar onConfigChange={(cfg) => {
+        addToast(`Switched backend config: ${cfg.useMock ? 'Mock' : 'Live'} Mode`, 'info');
+        loadThreshold();
+      }} />
 
       <main className="dashboard-grid">
         {/* Left Side: Inputs & Stepper */}
         <section style={styles.leftCol}>
-          <InputForm onExecute={handleExecute} isLoading={isLoading} />
+          <InputForm onExecute={handleExecute} isLoading={isLoading} activeThreshold={activeThreshold} />
 
           <PipelineTracker
             steps={steps}

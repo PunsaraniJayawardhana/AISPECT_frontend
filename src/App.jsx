@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import InputForm from './components/InputForm';
 import PipelineTracker from './components/PipelineTracker';
@@ -13,9 +13,9 @@ export default function App() {
   const [websiteUrl, setWebsiteUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [executionId, setExecutionId] = useState(null);
-  
+
   // Tab control: 'tabbed' (shows active step) vs 'full' (shows all active modules in vertical order)
-  const [viewMode, setViewMode] = useState('tabbed'); 
+  const [viewMode, setViewMode] = useState('tabbed');
   const [activeStep, setActiveStep] = useState(0);
 
   // Module response states
@@ -25,6 +25,7 @@ export default function App() {
 
   // Toasts
   const [toasts, setToasts] = useState([]);
+  const [pipelineError, setPipelineError] = useState(null);
 
   const addToast = (message, type = 'info') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -59,26 +60,156 @@ export default function App() {
     setModule2Data(null);
     setModule3Data(null);
     setExecutionId(null);
+    setPipelineError(null);
   };
 
-  const handleExecute = async ({ jiraId: ticket, websiteUrl: url }) => {
+  // On mount, auto-recover running execution if browser reloaded or hot-rebuild happened
+  useEffect(() => {
+    const savedId = localStorage.getItem('aispect_active_execution_id');
+    const savedJira = localStorage.getItem('aispect_active_jira_id');
+    const savedUrl = localStorage.getItem('aispect_active_website_url');
+    if (savedId) {
+      resumeExecution(savedId, savedJira, savedUrl);
+    }
+  }, []);
+
+  const runPipeline = async (execId, ticket, url) => {
+    setIsLoading(true);
+    setExecutionId(execId);
     setJiraId(ticket);
     setWebsiteUrl(url);
-    setIsLoading(true);
-    resetPipelineStates();
-    addToast(`Triggering execution for ticket ${ticket}...`, 'info');
+
+    // Save to localStorage so we can recover on refresh
+    localStorage.setItem('aispect_active_execution_id', execId);
+    localStorage.setItem('aispect_active_jira_id', ticket);
+    localStorage.setItem('aispect_active_website_url', url);
 
     try {
-      // Step 0: Register execution in backend
-      const initResult = await triggerExecution(ticket, url);
-      setExecutionId(initResult.executionId);
-      addToast(`Execution registered! ID: ${initResult.executionId}`, 'success');
+      const handleProgress = (jobState) => {
+        const step = jobState.current_step;
+        const result = jobState.result || {};
+
+        if (['module2_started', 'module2_passes_complete', 'module2_done'].includes(step)) {
+          updateStepStatus(0, 'success', 'Enriched');
+          updateStepStatus(1, 'running');
+          setActiveStep(1);
+        } else if ([
+          'generating_tests',
+          'tests_generated',
+          'running_cypress',
+          'cypress_done',
+          'creating_bug_ticket',
+          'module3_done'
+        ].includes(step)) {
+          updateStepStatus(0, 'success', 'Enriched');
+          updateStepStatus(1, 'success', 'Discrepancies Analyzed');
+          updateStepStatus(2, 'running');
+          setActiveStep(2);
+        }
+
+        // Dynamically extract and set Module 1 data if available
+        if (result.explicit_ACs || result.enriched_ACs) {
+          const explicit_ACs = result.explicit_ACs || [];
+          const implicit_ACs = result.implicit_ACs || [];
+          const enriched_ACs = result.enriched_ACs || [];
+          const originalRequirement = explicit_ACs.join('\n');
+          const enrichedRequirement = enriched_ACs.length > 0
+            ? enriched_ACs.join('\n')
+            : [
+              ...explicit_ACs.map((ac) => `- [Explicit] ${ac}`),
+              ...implicit_ACs.map((ac) => `- [Implicit] ${ac}`)
+            ].join('\n');
+
+          setModule1Data({
+            status: 'success',
+            scoreBefore: Math.round((result.uvri_pre || 0) * 100),
+            scoreAfter: Math.round((result.uvri_post || 0) * 100),
+            explicit_ACs,
+            implicit_ACs,
+            enriched_ACs,
+            originalRequirement: originalRequirement || 'No requirements specified.',
+            enrichedRequirement: enrichedRequirement || 'No enriched requirements generated.'
+          });
+        }
+
+        // Dynamically extract and set Module 2 data if available
+        if (result.all_discrepancies || result.verified_discrepancies || result.high_confidence_discrepancies) {
+          const rawDiscrepancies = result.all_discrepancies || result.verified_discrepancies || [];
+          const discrepancies = rawDiscrepancies.map((d, index) => {
+            const ci = d.confidence_index !== undefined ? d.confidence_index : 1.0;
+            const label = d.confidence_label || (ci >= 0.8 ? 'HIGH' : ci >= 0.6 ? 'MEDIUM' : 'LOW');
+            return {
+              id: index + 1,
+              element_name: d.element_name || d.element || d.feature || `UI Element #${index + 1}`,
+              discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+              description: d.description || d.message || "Discrepancy found during UI analysis.",
+              location: d.location || d.screen_region || 'Screen Region',
+              confidence_index: ci,
+              confidence_label: label,
+              identified_in_runs: d.identified_in_runs !== undefined ? d.identified_in_runs : 5,
+              n_passes: d.n_passes || 5,
+              severity: (d.severity || 'MEDIUM').toUpperCase(),
+              violated_criterion: d.violated_criterion || d.requirement_id || '',
+              feedback: d.feedback || `${d.description || 'Discrepancy detected.'} (Confidence: ${label}, ${d.identified_in_runs || 5}/5 passes)`
+            };
+          });
+
+          const highConf = result.high_confidence_discrepancies
+            ? result.high_confidence_discrepancies.map((d, i) => ({
+              id: i + 1,
+              element_name: d.element_name || d.element || 'UI Element',
+              discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+              description: d.description || '',
+              location: d.location || d.screen_region || 'N/A',
+              confidence_index: d.confidence_index || 1.0,
+              confidence_label: 'HIGH',
+              identified_in_runs: d.identified_in_runs || 5,
+              n_passes: d.n_passes || 5,
+              severity: (d.severity || 'HIGH').toUpperCase(),
+              violated_criterion: d.violated_criterion || '',
+              feedback: d.feedback || d.description || ''
+            }))
+            : discrepancies.filter(d => d.confidence_label === 'HIGH');
+
+          const medConf = result.medium_confidence_discrepancies
+            ? result.medium_confidence_discrepancies.map((d, i) => ({
+              id: i + 1,
+              element_name: d.element_name || d.element || 'UI Element',
+              discrepancy_type: d.discrepancy_type || 'UI Discrepancy',
+              description: d.description || '',
+              location: d.location || d.screen_region || 'N/A',
+              confidence_index: d.confidence_index || 0.6,
+              confidence_label: 'MEDIUM',
+              identified_in_runs: d.identified_in_runs || 3,
+              n_passes: d.n_passes || 5,
+              severity: (d.severity || 'MEDIUM').toUpperCase(),
+              violated_criterion: d.violated_criterion || '',
+              feedback: d.feedback || d.description || ''
+            }))
+            : discrepancies.filter(d => d.confidence_label === 'MEDIUM');
+
+          const lowConf = discrepancies.filter(d => d.confidence_label === 'LOW');
+
+          setModule2Data({
+            status: 'success',
+            score: Math.max(20, 100 - (highConf.length * 25) - (medConf.length * 10)),
+            threshold: 70,
+            discrepancies,
+            highConfidence: highConf,
+            mediumConfidence: medConf,
+            lowConfidence: lowConf,
+            staticACsCount: result.static_count || 4,
+            dynamicACsCount: result.dynamic_count || 2,
+            nPasses: 5
+          });
+        }
+      };
 
       // Step 1: Start Module 1
       updateStepStatus(0, 'running');
       setActiveStep(0);
-      
-      const m1Result = await fetchModuleStatus(initResult.executionId, 1, ticket, url);
+
+      const m1Result = await fetchModuleStatus(execId, 1, ticket, url, 70, handleProgress);
       setModule1Data(m1Result);
       updateStepStatus(0, 'success', `Enriched (Score: ${m1Result.scoreAfter}%)`);
       addToast('Module 1: Requirements enriched successfully!', 'success');
@@ -86,8 +217,8 @@ export default function App() {
       // Step 2: Start Module 2
       updateStepStatus(1, 'running');
       setActiveStep(1);
-      
-      const m2Result = await fetchModuleStatus(initResult.executionId, 2, ticket, url);
+
+      const m2Result = await fetchModuleStatus(execId, 2, ticket, url);
       setModule2Data(m2Result);
       updateStepStatus(1, 'success', `Discrepancies Analyzed`);
       addToast(`Module 2: UI Discrepancy Analysis complete`, 'success');
@@ -95,15 +226,20 @@ export default function App() {
       // Step 3: Start Module 3 automatically
       updateStepStatus(2, 'running');
       setActiveStep(2);
-      
-      const m3Result = await fetchModuleStatus(initResult.executionId, 3, ticket, url);
+
+      const m3Result = await fetchModuleStatus(execId, 3, ticket, url);
       setModule3Data(m3Result);
       updateStepStatus(2, 'success', 'Cypress & Excel Ready');
       addToast('Module 3: Test cases and Cypress files generated!', 'success');
+
+      // Clean up localStorage on successful completion
+      localStorage.removeItem('aispect_active_execution_id');
+      localStorage.removeItem('aispect_active_jira_id');
+      localStorage.removeItem('aispect_active_website_url');
     } catch (err) {
       console.error(err);
+      setPipelineError(err.message || String(err));
       addToast('Pipeline execution failed. Check console or URL configuration.', 'error');
-      // Mark current running step as failed
       setSteps((prev) =>
         prev.map((step) => (step.status === 'running' ? { ...step, status: 'failed' } : step))
       );
@@ -112,13 +248,35 @@ export default function App() {
     }
   };
 
+  const handleExecute = async ({ jiraId: ticket, websiteUrl: url }) => {
+    resetPipelineStates();
+    addToast(`Triggering execution for ticket ${ticket}...`, 'info');
+
+    try {
+      // Step 0: Register execution in backend
+      const initResult = await triggerExecution(ticket, url);
+      addToast(`Execution registered! ID: ${initResult.executionId}`, 'success');
+      await runPipeline(initResult.executionId, ticket, url);
+    } catch (err) {
+      console.error(err);
+      setPipelineError(err.message || String(err));
+      addToast('Failed to start execution.', 'error');
+      setIsLoading(false);
+    }
+  };
+
+  const resumeExecution = async (execId, ticket, url) => {
+    addToast(`Resuming execution tracking for ID: ${execId}`, 'info');
+    await runPipeline(execId, ticket, url);
+  };
+
   // Callback to rebuild Cypress specs if URL is updated inside Module 3 card later
   const handleUpdateWebsiteUrl = async (newUrl) => {
     if (!executionId) return;
     setWebsiteUrl(newUrl);
     updateStepStatus(2, 'running');
     addToast(`Re-generating Cypress spec for: ${newUrl}`, 'info');
-    
+
     try {
       const m3Result = await fetchModuleStatus(executionId, 3, jiraId, newUrl);
       setModule3Data(m3Result);
@@ -138,7 +296,7 @@ export default function App() {
         {/* Left Side: Inputs & Stepper */}
         <section style={styles.leftCol}>
           <InputForm onExecute={handleExecute} isLoading={isLoading} />
-          
+
           <PipelineTracker
             steps={steps}
             activeStep={activeStep}
@@ -161,7 +319,7 @@ export default function App() {
                 {executionId ? `Execution Ref: ${executionId}` : 'Select a ticket to begin validation'}
               </span>
             </div>
-            
+
             {/* View Mode Controller */}
             <div style={styles.modeToggle}>
               <button
@@ -192,10 +350,10 @@ export default function App() {
               /* Tabbed View: Displays active module details */
               <>
                 {activeStep === 0 && (
-                  <ModuleOneCard data={module1Data} status={steps[0].status} />
+                  <ModuleOneCard data={module1Data} status={steps[0].status} pipelineError={pipelineError} />
                 )}
                 {activeStep === 1 && (
-                  <ModuleTwoCard data={module2Data} status={steps[1].status} />
+                  <ModuleTwoCard data={module2Data} status={steps[1].status} pipelineError={pipelineError} />
                 )}
                 {activeStep === 2 && (
                   <ModuleThreeCard
@@ -206,6 +364,7 @@ export default function App() {
                     onUrlSubmit={handleUpdateWebsiteUrl}
                     discrepancies={module2Data?.discrepancies || []}
                     jiraId={jiraId}
+                    pipelineError={pipelineError}
                   />
                 )}
               </>
@@ -213,10 +372,10 @@ export default function App() {
               /* Full Pipeline View: Vertically lists all cards that have started */
               <div style={styles.verticalScrollList}>
                 {(steps[0].status !== 'idle' || module1Data) && (
-                  <ModuleOneCard data={module1Data} status={steps[0].status} />
+                  <ModuleOneCard data={module1Data} status={steps[0].status} pipelineError={pipelineError} />
                 )}
                 {(steps[1].status !== 'idle' || module2Data) && (
-                  <ModuleTwoCard data={module2Data} status={steps[1].status} />
+                  <ModuleTwoCard data={module2Data} status={steps[1].status} pipelineError={pipelineError} />
                 )}
                 {(steps[2].status !== 'idle' || module3Data) && (
                   <ModuleThreeCard
@@ -227,6 +386,7 @@ export default function App() {
                     onUrlSubmit={handleUpdateWebsiteUrl}
                     discrepancies={module2Data?.discrepancies || []}
                     jiraId={jiraId}
+                    pipelineError={pipelineError}
                   />
                 )}
 
@@ -258,10 +418,10 @@ export default function App() {
                   toast.type === 'success'
                     ? 'var(--color-success)'
                     : toast.type === 'warning'
-                    ? 'var(--color-warning)'
-                    : toast.type === 'error'
-                    ? 'var(--color-danger)'
-                    : 'var(--color-primary)',
+                      ? 'var(--color-warning)'
+                      : toast.type === 'error'
+                        ? 'var(--color-danger)'
+                        : 'var(--color-primary)',
               }}
             />
             <span>{toast.message}</span>

@@ -180,7 +180,11 @@ export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
     const response = await fetch(`${backendBaseUrl}/api/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ story_key: ticketKey, app_url: normalizedUrl })
+      body: JSON.stringify({ 
+        story_key: ticketKey, 
+        app_url: normalizedUrl,
+        uvri_threshold: threshold ? Number(threshold) / 100 : undefined
+      })
     });
     if (!response.ok) throw new Error('Failed to start execution');
     const data = await response.json(); // Returns: { job_id: '...', story_key: '...' }
@@ -199,7 +203,7 @@ export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
 };
 
 // Poll statuses for individual modules to create a live-loading progression in React
-export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websiteUrl, customThreshold = 70) => {
+export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websiteUrl, customThreshold = 70, onProgress) => {
   if (useMock) {
     // Simulate server response delays in mock mode (called sequentially in frontend)
     await new Promise(r => setTimeout(r, 1500));
@@ -318,11 +322,15 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
   // Real backend call
   try {
     let job = null;
-    const maxRetries = 90; // Up to 3 minutes
+    const maxRetries = 450; // Up to 15 minutes
     for (let i = 0; i < maxRetries; i++) {
       const response = await fetch(`${backendBaseUrl}/api/jobs/${executionId}`);
       if (!response.ok) throw new Error(`Failed to fetch job status (HTTP ${response.status})`);
       job = await response.json();
+
+      if (onProgress) {
+        onProgress(job);
+      }
 
       if (job.status === 'completed') {
         break;

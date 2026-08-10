@@ -11,7 +11,7 @@ import {
   Clock
 } from 'lucide-react';
 
-export default function ModuleTwoCard({ data, status }) {
+export default function ModuleTwoCard({ data, status, pipelineError }) {
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL' | 'HIGH' | 'MEDIUM' | 'LOW'
   const [reviewedIds, setReviewedIds] = useState(new Set());
 
@@ -59,6 +59,19 @@ export default function ModuleTwoCard({ data, status }) {
             <span>Computing Confidence Index & Feedback</span>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // 2.5 Failed State
+  if (status === 'failed') {
+    return (
+      <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', border: '1px solid rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.03)' }}>
+        <ShieldAlert size={36} style={{ color: 'var(--color-danger)', marginBottom: 12 }} />
+        <h4 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>Module 2 Execution Failed</h4>
+        <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', textAlign: 'center', maxWidth: 450, lineHeight: 1.5 }}>
+          {pipelineError || 'An error occurred during UI discrepancy validation.'}
+        </p>
       </div>
     );
   }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowRight, Sparkles, FileText, CheckCircle, Clock, Layers } from 'lucide-react';
+import { ArrowRight, Sparkles, FileText, CheckCircle, Clock, Layers, AlertCircle } from 'lucide-react';
 
-export default function ModuleOneCard({ data, status }) {
+export default function ModuleOneCard({ data, status, pipelineError }) {
   const [activeTab, setActiveTab] = useState('enriched');
 
   if (status === 'idle') {
@@ -20,6 +20,18 @@ export default function ModuleOneCard({ data, status }) {
         <div style={styles.spinner} className="animate-spin" />
         <h4 style={styles.runningTitle}>Module 1 processing...</h4>
         <p style={styles.runningText}>Extracting requirements from the JIRA ticket and applying AI-driven enrichment models.</p>
+      </div>
+    );
+  }
+
+  if (status === 'failed') {
+    return (
+      <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', border: '1px solid rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.03)' }}>
+        <AlertCircle size={36} style={{ color: 'var(--color-danger)', marginBottom: 12 }} />
+        <h4 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>Module 1 Execution Failed</h4>
+        <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', textAlign: 'center', maxWidth: 450, lineHeight: 1.5 }}>
+          {pipelineError || 'An error occurred during requirement enrichment.'}
+        </p>
       </div>
     );
   }

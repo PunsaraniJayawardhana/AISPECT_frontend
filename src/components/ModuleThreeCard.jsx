@@ -25,7 +25,8 @@ export default function ModuleThreeCard({
   executionId, 
   onUrlSubmit, 
   discrepancies = [], 
-  jiraId 
+  jiraId,
+  pipelineError
 }) {
   const [copied, setCopied] = useState(false);
   const [urlInput, setUrlInput] = useState('');
@@ -53,6 +54,18 @@ export default function ModuleThreeCard({
         <FileCode size={36} style={styles.idleIcon} />
         <h4 style={styles.idleTitle}>Module 3: Code & Spreadsheet Generation</h4>
         <p style={styles.idleText}>Generates high-quality test plans in Excel and executable Cypress automation scripts based on verification specs.</p>
+      </div>
+    );
+  }
+
+  if (status === 'failed') {
+    return (
+      <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', border: '1px solid rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.03)' }}>
+        <AlertCircle size={36} style={{ color: 'var(--color-danger)', marginBottom: 12 }} />
+        <h4 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>Module 3 Execution Failed</h4>
+        <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', textAlign: 'center', maxWidth: 450, lineHeight: 1.5 }}>
+          {pipelineError || 'An error occurred during code and spreadsheet generation.'}
+        </p>
       </div>
     );
   }

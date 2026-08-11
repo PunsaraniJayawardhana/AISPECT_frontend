@@ -314,7 +314,12 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         status: 'success',
         excelGenerated: true,
         excelDownloadUrl: `${backendBaseUrl}/api/download/excel/${executionId}`,
-        cypressCode: genCypress(websiteUrl)
+        cypressCode: genCypress(websiteUrl),
+        tests: [],
+        cypressResults: [],
+        bugsCreated: [],
+        exports: {},
+        testBreakdown: null,
       };
     }
   }
@@ -459,16 +464,25 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         nPasses: 5
       };
     } else if (moduleNumber === 3) {
+      const tests = Array.isArray(result.tests) ? result.tests : [];
+      const cypressResults = Array.isArray(result.cypress_results) ? result.cypress_results : [];
+      const bugsCreated = Array.isArray(result.bugs_created) ? result.bugs_created : [];
+      const defectScripts = tests
+        .filter((test) => test.mode === 'defect_first' && test.cypress_script)
+        .map((test) => test.cypress_script);
+
       let cypressCode = "";
-      if (result.tests && result.tests.length > 0) {
+      if (defectScripts.length > 0) {
+        cypressCode = defectScripts.join('\n\n');
+      } else if (tests.length > 0) {
         const specHeader = `describe('Cypress Test Specification - Story ${result.story_key || 'EXC-1'}', () => {
   beforeEach(() => {
     cy.visit('${websiteUrl || 'https://example.com'}');
   });\n`;
-        const specBody = result.tests.map((test, index) => `
-  it('Test Case ${index + 1}: ${test.title || test.element || 'Verify Feature'}', () => {
-    // Description: ${test.description || ''}
-    // Expected Result: ${test.expected || ''}
+        const specBody = tests.map((test, index) => `
+  it('Test Case ${index + 1}: ${test.scenario || test.title || test.element || 'Verify Feature'}', () => {
+    // Description: ${test.scenario || test.description || ''}
+    // Expected Result: ${test.expected_result || test.expected || ''}
     cy.get('body').should('be.visible');
   });`).join('\n');
         const specFooter = `\n});`;
@@ -489,7 +503,12 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         status: 'success',
         excelGenerated: true,
         excelDownloadUrl: '#',
-        cypressCode
+        cypressCode,
+        tests,
+        cypressResults,
+        bugsCreated,
+        exports: result.exports || {},
+        testBreakdown: result.test_breakdown || null,
       };
     }
   } catch (error) {
@@ -499,18 +518,54 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 };
 
 // Request excel export from server
-export const downloadExcelFile = async (executionId) => {
+export const downloadExcelFile = async (executionId, exportsOverride = null) => {
+  const downloadBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const csvEscape = (value) => String(value ?? '').replaceAll('"', '""');
+
+  const resolveArtifactCandidate = (artifact) => {
+    if (!artifact) return null;
+
+    // New contract: { download_url: "/api/...", file_name?: "..." }
+    if (typeof artifact === 'object') {
+      const rawUrl = artifact.download_url || artifact.url || artifact.path || '';
+      if (!rawUrl) return null;
+      const normalized = String(rawUrl).replaceAll('\\', '/');
+      const fileName = artifact.file_name || artifact.filename || normalized.split('/').pop() || '';
+      const absoluteUrl = /^https?:\/\//i.test(normalized)
+        ? normalized
+        : `${backendBaseUrl}${normalized.startsWith('/') ? '' : '/'}${normalized}`;
+      return { url: absoluteUrl, fileName };
+    }
+
+    // Legacy contract: "output/module3/file.docx" or absolute URL string
+    const normalized = String(artifact).replaceAll('\\', '/').replace(/^\/+/, '');
+    const fileName = normalized.split('/').pop() || '';
+    if (/^https?:\/\//i.test(normalized)) {
+      return { url: normalized, fileName };
+    }
+
+    return {
+      url: `${backendBaseUrl}/${normalized}`,
+      fileName,
+      altUrl: normalized.startsWith('output/') ? null : `${backendBaseUrl}/output/${normalized}`,
+    };
+  };
+
   if (useMock) {
     const headers = "JIRA ID,Requirement Title,Verification Criteria,Test Case Description,Expected Result\n";
     const row = `${executionId},Checkout Payments,Verify visa cards,Credit Card Verification,Transaction completes with HTTP 200`;
     const blob = new Blob([headers + row], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `TestCases_${executionId}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadBlob(blob, `TestCases_${executionId}.csv`);
     return true;
   }
 
@@ -519,38 +574,53 @@ export const downloadExcelFile = async (executionId) => {
     if (!response.ok) throw new Error('Could not retrieve job results');
     const job = await response.json();
     const result = job.result || {};
+    const exportsData = exportsOverride || result.exports || {};
 
-    const headers = "Story Key,Requirement Type,Content,Screen Type\n";
+    // Prefer backend-generated Module 3 artifacts over generated CSV fallback.
+    const exportCandidates = [
+      { artifact: exportsData?.docx, defaultName: `Module3_TestCases_${result.story_key || executionId}.docx` },
+      { artifact: exportsData?.markdown, defaultName: `Module3_TestCases_${result.story_key || executionId}.md` },
+    ];
+
+    for (const candidate of exportCandidates) {
+      const resolved = resolveArtifactCandidate(candidate.artifact);
+      if (!resolved?.url) continue;
+
+      const urlsToTry = [resolved.url];
+      if (resolved.altUrl) urlsToTry.push(resolved.altUrl);
+
+      for (const artifactUrl of urlsToTry) {
+        try {
+          const artifactResponse = await fetch(artifactUrl);
+          if (artifactResponse.ok) {
+            const blob = await artifactResponse.blob();
+            downloadBlob(blob, resolved.fileName || candidate.defaultName);
+            return true;
+          }
+        } catch (artifactError) {
+          console.warn('Artifact fetch attempt failed:', artifactUrl, artifactError);
+        }
+      }
+    }
+
+    // Fallback: build a correctly formatted test-case CSV from Module 3 tests.
+    const headers = "JIRA ID,Test Case ID,Mode,Scenario,Priority,Steps,Expected Result,TPRI Score,Jira Ticket\n";
     let rows = "";
 
-    if (result.explicit_ACs) {
-      result.explicit_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Explicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
-      });
-    }
-    if (result.implicit_ACs) {
-      result.implicit_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Implicit AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
-      });
-    }
-    if (result.enriched_ACs) {
-      result.enriched_ACs.forEach((ac) => {
-        rows += `"${result.story_key || ''}","Enriched AC","${ac.replace(/"/g, '""')}","${result.screen_type || ''}"\n`;
+    if (Array.isArray(result.tests) && result.tests.length > 0) {
+      result.tests.forEach((test, index) => {
+        const ticketId = result.story_key || executionId;
+        const stepsText = Array.isArray(test.steps) ? test.steps.join(' | ') : (test.steps || '');
+        rows += `"${csvEscape(ticketId)}","${csvEscape(test.tc_id || `TC-${index + 1}`)}","${csvEscape(test.mode || '')}","${csvEscape(test.scenario || test.title || '')}","${csvEscape(test.priority || '')}","${csvEscape(stepsText)}","${csvEscape(test.expected_result || test.expected || '')}","${csvEscape(test.tpri_score ?? '')}","${csvEscape(test.jira_ticket || '')}"\n`;
       });
     }
 
     if (rows === "") {
-      rows = `"${result.story_key || executionId}","N/A","No requirements found","${result.screen_type || 'N/A'}"\n`;
+      rows = `"${csvEscape(result.story_key || executionId)}","N/A","N/A","No test cases found","N/A","N/A","N/A","N/A","N/A"\n`;
     }
 
     const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `TestCases_${result.story_key || executionId}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadBlob(blob, `TestCases_${result.story_key || executionId}.csv`);
     return true;
   } catch (error) {
     console.error('Error starting download:', error);

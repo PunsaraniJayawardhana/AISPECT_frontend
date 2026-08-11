@@ -92,7 +92,7 @@ export default function ModuleThreeCard({
     );
   }
 
-  const { cypressCode, excelGenerated } = data || {};
+  const { cypressCode, excelGenerated, cypressResults = [], bugsCreated = [], exports: exportMeta = {} } = data || {};
 
   // If the website URL is missing, prompt the user to provide it to generate Cypress tests
   const isUrlMissing = !websiteUrl;
@@ -118,7 +118,7 @@ export default function ModuleThreeCard({
   };
 
   const handleExcelClick = () => {
-    downloadExcelFile(executionId);
+    downloadExcelFile(executionId, exportMeta);
   };
 
   const handleUrlSubmit = (e) => {
@@ -128,13 +128,29 @@ export default function ModuleThreeCard({
     }
   };
 
-  // Filter for high/medium confidence discrepancies that represent real UI bugs
-  const bugsList = discrepancies.filter(d => 
-    d.confidence_label === 'HIGH' || 
-    d.confidence_label === 'MEDIUM' ||
-    d.severity?.toUpperCase() === 'HIGH' ||
-    d.severity?.toUpperCase() === 'MEDIUM'
+  const discrepancyById = new Map(
+    discrepancies.map((item, idx) => [item.discrepancy_id || item.id || `disc-${idx + 1}`, item])
   );
+
+  // Prefer confirmed bug tickets from live backend output when present.
+  const bugsList = bugsCreated.length > 0
+    ? bugsCreated.map((bug, index) => {
+      const linked = discrepancyById.get(bug.discrepancy_id) || {};
+      return {
+        ...linked,
+        ticketKey: bug.ticket_key || `${jiraId || 'EXC-1'}-BUG-${String(index + 1).padStart(2, '0')}`,
+        severity: (linked.severity || 'HIGH').toUpperCase(),
+        description: linked.description || 'Defect confirmed during Cypress validation.',
+      };
+    })
+    : discrepancies.filter(d =>
+      d.confidence_label === 'HIGH' ||
+      d.confidence_label === 'MEDIUM' ||
+      d.severity?.toUpperCase() === 'HIGH' ||
+      d.severity?.toUpperCase() === 'MEDIUM'
+    );
+
+  const liveDefectResults = cypressResults.filter((item) => item.mode === 'defect_first');
 
   // Prepare simulated list of tests to run in Cypress runner
   const prepareSimulatedTests = () => {
@@ -260,11 +276,18 @@ export default function ModuleThreeCard({
               setLogs(prev => [...prev, `  ✓ PASS: Resolved successfully (${Math.floor(Math.random() * 50 + 20)}ms)`]);
             }
 
-            setRunStats({
-              passed: passedCount,
-              failed: failedCount,
-              total: tests.length
-            });
+            if (liveDefectResults.length > 0) {
+              const passed = liveDefectResults.filter((r) => r.passed === true).length;
+              const failed = liveDefectResults.filter((r) => r.confirmed_fault === true).length;
+              const skipped = liveDefectResults.filter((r) => r.passed === null || r.passed === undefined).length;
+              setRunStats({ passed, failed, total: liveDefectResults.length - skipped });
+            } else {
+              setRunStats({
+                passed: passedCount,
+                failed: failedCount,
+                total: tests.length
+              });
+            }
 
             runNext();
           }, 800);
@@ -560,7 +583,7 @@ export default function ModuleThreeCard({
         ) : (
           <div style={styles.jiraGridList}>
             {bugsList.map((bug, index) => {
-              const ticketNum = `${jiraId || 'EXC-1'}-BUG-${String(index + 1).padStart(2, '0')}`;
+              const ticketNum = bug.ticketKey || `${jiraId || 'EXC-1'}-BUG-${String(index + 1).padStart(2, '0')}`;
               
               return (
                 <div key={bug.id || index} style={styles.jiraTicketCard}>

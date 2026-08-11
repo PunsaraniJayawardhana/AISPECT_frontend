@@ -159,6 +159,21 @@ const defaultCypress = (url) => `describe('Dashboard Panel verification', () => 
   });
 });`;
 
+export const fetchActiveThreshold = async () => {
+  if (useMock) {
+    return 72.1;
+  }
+  try {
+    const response = await fetch(`${backendBaseUrl}/api/stories/threshold`);
+    if (!response.ok) throw new Error('Failed to fetch threshold');
+    const data = await response.json();
+    return Math.round(data.threshold * 1000) / 10; // e.g. 72.1
+  } catch (error) {
+    console.error('Error fetching active threshold:', error);
+    return 72.1; // fallback
+  }
+};
+
 // Trigger execution of the tests for a JIRA ticket
 export const triggerExecution = async (jiraId, websiteUrl, threshold = 70) => {
   const ticketKey = jiraId.toUpperCase().trim();
@@ -233,8 +248,26 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         implicit_ACs = enriched_ACs.slice(2);
       }
 
+      const isRejected = ticketKey.includes('REJECT');
+      if (isRejected) {
+        return {
+          status: 'success',
+          rejected: true,
+          reason: `UVRI pre-enrichment score (35.0%) is less than the active threshold (72.1%)`,
+          threshold: 0.721,
+          scoreBefore: 35,
+          scoreAfter: 35,
+          explicit_ACs: [enrichment.original],
+          implicit_ACs: [],
+          enriched_ACs: [enrichment.original],
+          originalRequirement: enrichment.original,
+          enrichedRequirement: enrichment.original
+        };
+      }
+
       return {
         status: 'success',
+        rejected: false,
         scoreBefore: enrichment.scoreBefore,
         scoreAfter: enrichment.scoreAfter,
         explicit_ACs,
@@ -332,17 +365,34 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         onProgress(job);
       }
 
+      if (job.status === 'failed') {
+        throw new Error(job.error || 'Backend pipeline execution failed.');
+      }
+
+      // Check if this specific module has completed its work in the backend
+      const step = job.current_step || '';
+      const isM1Done = ['module1_done', 'module2_started', 'module2_passes_complete', 'module2_done', 'generating_tests', 'tests_generated', 'running_cypress', 'cypress_done', 'creating_bug_ticket', 'module3_done'].includes(step);
+      const isM2Done = ['module2_done', 'generating_tests', 'tests_generated', 'running_cypress', 'cypress_done', 'creating_bug_ticket', 'module3_done'].includes(step);
+      const isM3Done = job.status === 'completed' || step === 'module3_done';
+
       if (job.status === 'completed') {
         break;
       }
-      if (job.status === 'failed') {
-        throw new Error(job.error || 'Backend pipeline execution failed.');
+
+      if (moduleNumber === 1 && isM1Done) {
+        break;
+      }
+      if (moduleNumber === 2 && isM2Done) {
+        break;
+      }
+      if (moduleNumber === 3 && isM3Done) {
+        break;
       }
 
       await new Promise(r => setTimeout(r, 2000));
     }
 
-    if (!job || job.status !== 'completed') {
+    if (!job) {
       throw new Error('Pipeline execution timed out.');
     }
 
@@ -363,6 +413,9 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
 
       return {
         status: 'success',
+        rejected: result.rejected || false,
+        reason: result.reason || '',
+        threshold: result.threshold !== undefined && result.threshold !== null ? result.threshold : (customThreshold ? Number(customThreshold) / 100 : null),
         scoreBefore: Math.round((result.uvri_pre || 0) * 100),
         scoreAfter: Math.round((result.uvri_post || 0) * 100),
         explicit_ACs,
@@ -449,7 +502,7 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
       return {
         status: 'success',
         score: calculatedScore,
-        threshold: customThreshold,
+        threshold: result.threshold !== undefined && result.threshold !== null ? result.threshold : (customThreshold ? Number(customThreshold) / 100 : 0.70),
         discrepancies,
         highConfidence: highConf,
         mediumConfidence: medConf,

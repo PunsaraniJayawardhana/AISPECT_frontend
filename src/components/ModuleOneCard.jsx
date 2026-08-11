@@ -24,7 +24,7 @@ export default function ModuleOneCard({ data, status, pipelineError }) {
     );
   }
 
-  if (status === 'failed') {
+  if (status === 'failed' && !(pipelineError && pipelineError.includes('Rejected:'))) {
     return (
       <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', border: '1px solid rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.03)' }}>
         <AlertCircle size={36} style={{ color: 'var(--color-danger)', marginBottom: 12 }} />
@@ -32,6 +32,110 @@ export default function ModuleOneCard({ data, status, pipelineError }) {
         <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', textAlign: 'center', maxWidth: 450, lineHeight: 1.5 }}>
           {pipelineError || 'An error occurred during requirement enrichment.'}
         </p>
+      </div>
+    );
+  }
+
+  if (status === 'skipped' || (data && data.rejected) || (pipelineError && pipelineError.includes('Rejected:'))) {
+    // Extract scoreBefore from data or error message (e.g. "Pre-UVRI score (35%)")
+    const errorScoreMatch = pipelineError ? pipelineError.match(/score\s*\((\d+)\s*%\)/i) : null;
+    const scoreVal = data?.scoreBefore || (errorScoreMatch ? Number(errorScoreMatch[1]) : 0);
+
+    // Extract threshold from data or error message (e.g. "threshold (50%)")
+    const errorThresholdMatch = pipelineError ? pipelineError.match(/threshold\s*\((\d+(?:\.\d+)?)\s*%\)/i) : null;
+    const thresholdVal = data?.threshold !== null && data?.threshold !== undefined
+      ? Math.round(data.threshold * 1000) / 10
+      : (errorThresholdMatch ? Number(errorThresholdMatch[1]) : 72.1);
+
+    const marginVal = Math.round((scoreVal - thresholdVal) * 10) / 10;
+
+    return (
+      <div className="glass-card" style={styles.rejectedCard}>
+        <div style={styles.rejectedHeader}>
+          <div style={styles.titleGroup}>
+            <AlertCircle size={22} style={{ color: '#f97316' }} />
+            <h3 style={{ color: '#f97316' }}>Quality Gate Rejected</h3>
+          </div>
+          <div className="status-badge warning" style={{ background: 'rgba(249, 115, 22, 0.15)', color: '#fdba74', border: '1px solid rgba(249, 115, 22, 0.3)' }}>
+            Halted
+          </div>
+        </div>
+
+        <p style={styles.desc}>
+          The input user story failed the automated quality gate. The pre-enrichment UVRI score is below the active readiness threshold required to proceed.
+        </p>
+
+        {/* Rejection Metrics Row */}
+        <div className="metrics-row" style={{ margin: '24px 0', gap: '16px' }}>
+          <div className="metric-card" style={{ border: '1px solid rgba(255,255,255,0.05)', flex: 1 }}>
+            <div className="form-label" style={{ fontSize: 11 }}>Pre-UVRI Quality Score</div>
+            <div className="metric-val low" style={{ color: '#ef4444' }}>
+              {scoreVal}%
+            </div>
+            <span style={styles.metricLabel}>Insufficient coverage</span>
+          </div>
+
+          <div style={styles.arrowContainer}>
+            <ArrowRight size={24} style={styles.arrowIcon} />
+            <span style={{ ...styles.improvementBadge, background: 'rgba(239, 68, 68, 0.15)', color: '#fca5a5', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+              Gate Blocked
+            </span>
+          </div>
+
+          <div className="metric-card" style={{ border: '1px solid rgba(255,255,255,0.05)', flex: 1 }}>
+            <div className="form-label" style={{ fontSize: 11 }}>Required Gate Threshold</div>
+            <div className="metric-val" style={{ color: '#38bdf8' }}>
+              {thresholdVal}%
+            </div>
+            <span style={styles.metricLabel}>Minimum readiness bar</span>
+          </div>
+        </div>
+
+        {/* Margin Notice */}
+        <div style={{
+          background: 'rgba(239, 68, 68, 0.08)',
+          border: '1px solid rgba(239, 68, 68, 0.15)',
+          borderRadius: 'var(--border-radius-md)',
+          padding: '14px 20px',
+          marginBottom: '24px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center'
+        }}>
+          <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+            Quality Score Margin:
+          </span>
+          <span style={{ fontSize: '15px', color: '#fca5a5', fontWeight: 700 }}>
+            {marginVal}% (Below Bar)
+          </span>
+        </div>
+
+        {/* Warning callout with details */}
+        <div style={{
+          background: 'rgba(249, 115, 22, 0.05)',
+          borderLeft: '4px solid #f97316',
+          borderRadius: '4px',
+          padding: '16px 20px',
+          marginBottom: '28px',
+        }}>
+          <h4 style={{ fontSize: '13px', fontWeight: 700, color: '#f97316', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+            Action Required
+          </h4>
+          <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', lineHeight: 1.5, margin: 0 }}>
+            Acceptance criteria likely lack coverage, specificity, or testability. Please revise the user story's description or manual acceptance criteria in JIRA to include specific layouts, user actions, or error handlers before re-submitting.
+          </p>
+        </div>
+
+        {/* Expandable Original requirement */}
+        <div className="req-box" style={{ width: '100%' }}>
+          <div className="req-box-header">
+            <span>Processed JIRA Ticket Input</span>
+            <Clock size={12} />
+          </div>
+          <div className="req-content" style={styles.originalText}>
+            {data?.originalRequirement || 'No requirements text extracted.'}
+          </div>
+        </div>
       </div>
     );
   }
@@ -389,5 +493,19 @@ const styles = {
     transition: 'var(--transition-smooth)',
     textAlign: 'center',
     outline: 'none',
+  },
+  rejectedCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    border: '1px solid rgba(249, 115, 22, 0.25)',
+    background: 'rgba(249, 115, 22, 0.02)',
+  },
+  rejectedHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: '14px',
+    paddingBottom: '14px',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
   },
 };

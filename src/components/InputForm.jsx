@@ -1,10 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, Ticket, Globe, AlertCircle } from 'lucide-react';
 
-export default function InputForm({ onExecute, isLoading }) {
+export default function InputForm({ onExecute, isLoading, activeThreshold }) {
   const [jiraId, setJiraId] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
+  const [uvriThreshold, setUvriThreshold] = useState(activeThreshold || 50);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (activeThreshold !== undefined && activeThreshold !== null) {
+      setUvriThreshold(activeThreshold);
+    }
+  }, [activeThreshold]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -13,13 +20,22 @@ export default function InputForm({ onExecute, isLoading }) {
       return;
     }
     setError('');
-    onExecute({ jiraId: jiraId.trim(), websiteUrl: websiteUrl.trim() });
+    onExecute({ 
+      jiraId: jiraId.trim(), 
+      websiteUrl: websiteUrl.trim(), 
+      uvriThreshold 
+    });
   };
 
   return (
     <div className="glass-card" style={styles.card}>
       <h3 style={styles.title}>Start Test Execution</h3>
       <p style={styles.subtitle}>Trigger automated requirement enrichment, UI discrepancy analysis, and test generation.</p>
+
+      <div style={styles.thresholdBadgeContainer}>
+        <span style={styles.thresholdBadgeLabel}>Active UVRI Gate:</span>
+        <span style={styles.thresholdBadgeVal}>{activeThreshold}%</span>
+      </div>
 
       {error && (
         <div style={styles.errorAlert}>
@@ -137,6 +153,29 @@ const styles = {
     fontSize: '11px',
     color: 'var(--color-text-muted)',
     fontStyle: 'italic',
+  },
+  thresholdBadgeContainer: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+    background: 'rgba(99, 102, 241, 0.1)',
+    border: '1px solid rgba(99, 102, 241, 0.2)',
+    borderRadius: '20px',
+    padding: '4px 12px',
+    marginBottom: '16px',
+    alignSelf: 'flex-start',
+  },
+  thresholdBadgeLabel: {
+    fontSize: '11px',
+    fontWeight: 600,
+    color: 'var(--color-text-secondary)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em',
+  },
+  thresholdBadgeVal: {
+    fontSize: '12px',
+    fontWeight: 700,
+    color: 'var(--color-secondary)',
   },
   submitBtn: {
     marginTop: '12px',

@@ -365,17 +365,34 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         onProgress(job);
       }
 
+      if (job.status === 'failed') {
+        throw new Error(job.error || 'Backend pipeline execution failed.');
+      }
+
+      // Check if this specific module has completed its work in the backend
+      const step = job.current_step || '';
+      const isM1Done = ['module1_done', 'module2_started', 'module2_passes_complete', 'module2_done', 'generating_tests', 'tests_generated', 'running_cypress', 'cypress_done', 'creating_bug_ticket', 'module3_done'].includes(step);
+      const isM2Done = ['module2_done', 'generating_tests', 'tests_generated', 'running_cypress', 'cypress_done', 'creating_bug_ticket', 'module3_done'].includes(step);
+      const isM3Done = job.status === 'completed' || step === 'module3_done';
+
       if (job.status === 'completed') {
         break;
       }
-      if (job.status === 'failed') {
-        throw new Error(job.error || 'Backend pipeline execution failed.');
+
+      if (moduleNumber === 1 && isM1Done) {
+        break;
+      }
+      if (moduleNumber === 2 && isM2Done) {
+        break;
+      }
+      if (moduleNumber === 3 && isM3Done) {
+        break;
       }
 
       await new Promise(r => setTimeout(r, 2000));
     }
 
-    if (!job || job.status !== 'completed') {
+    if (!job) {
       throw new Error('Pipeline execution timed out.');
     }
 
@@ -398,7 +415,7 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
         status: 'success',
         rejected: result.rejected || false,
         reason: result.reason || '',
-        threshold: result.threshold !== undefined ? result.threshold : null,
+        threshold: result.threshold !== undefined && result.threshold !== null ? result.threshold : (customThreshold ? Number(customThreshold) / 100 : null),
         scoreBefore: Math.round((result.uvri_pre || 0) * 100),
         scoreAfter: Math.round((result.uvri_post || 0) * 100),
         explicit_ACs,
@@ -485,7 +502,7 @@ export const fetchModuleStatus = async (executionId, moduleNumber, jiraId, websi
       return {
         status: 'success',
         score: calculatedScore,
-        threshold: customThreshold,
+        threshold: result.threshold !== undefined && result.threshold !== null ? result.threshold : (customThreshold ? Number(customThreshold) / 100 : 0.70),
         discrepancies,
         highConfidence: highConf,
         mediumConfidence: medConf,

@@ -24,7 +24,7 @@ export default function ModuleOneCard({ data, status, pipelineError }) {
     );
   }
 
-  if (status === 'failed') {
+  if (status === 'failed' && !(pipelineError && pipelineError.includes('Rejected:'))) {
     return (
       <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', border: '1px solid rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.03)' }}>
         <AlertCircle size={36} style={{ color: 'var(--color-danger)', marginBottom: 12 }} />
@@ -36,11 +36,17 @@ export default function ModuleOneCard({ data, status, pipelineError }) {
     );
   }
 
-  if (status === 'skipped' || (data && data.rejected)) {
-    const scoreVal = data?.scoreBefore || 0;
+  if (status === 'skipped' || (data && data.rejected) || (pipelineError && pipelineError.includes('Rejected:'))) {
+    // Extract scoreBefore from data or error message (e.g. "Pre-UVRI score (35%)")
+    const errorScoreMatch = pipelineError ? pipelineError.match(/score\s*\((\d+)\s*%\)/i) : null;
+    const scoreVal = data?.scoreBefore || (errorScoreMatch ? Number(errorScoreMatch[1]) : 0);
+
+    // Extract threshold from data or error message (e.g. "threshold (50%)")
+    const errorThresholdMatch = pipelineError ? pipelineError.match(/threshold\s*\((\d+(?:\.\d+)?)\s*%\)/i) : null;
     const thresholdVal = data?.threshold !== null && data?.threshold !== undefined
       ? Math.round(data.threshold * 1000) / 10
-      : 72.1;
+      : (errorThresholdMatch ? Number(errorThresholdMatch[1]) : 72.1);
+
     const marginVal = Math.round((scoreVal - thresholdVal) * 10) / 10;
 
     return (

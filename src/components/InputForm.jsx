@@ -1,10 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Play, Ticket, Globe, AlertCircle } from 'lucide-react';
 
 export default function InputForm({ onExecute, isLoading, activeThreshold }) {
   const [jiraId, setJiraId] = useState('');
   const [websiteUrl, setWebsiteUrl] = useState('');
+  const [uvriThreshold, setUvriThreshold] = useState(activeThreshold || 50);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (activeThreshold !== undefined && activeThreshold !== null) {
+      setUvriThreshold(activeThreshold);
+    }
+  }, [activeThreshold]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -13,7 +20,11 @@ export default function InputForm({ onExecute, isLoading, activeThreshold }) {
       return;
     }
     setError('');
-    onExecute({ jiraId: jiraId.trim(), websiteUrl: websiteUrl.trim() });
+    onExecute({ 
+      jiraId: jiraId.trim(), 
+      websiteUrl: websiteUrl.trim(), 
+      uvriThreshold 
+    });
   };
 
   return (

@@ -77,8 +77,9 @@ export default function App() {
     const savedId = localStorage.getItem('aispect_active_execution_id');
     const savedJira = localStorage.getItem('aispect_active_jira_id');
     const savedUrl = localStorage.getItem('aispect_active_website_url');
+    const savedThreshold = localStorage.getItem('aispect_active_uvri_threshold');
     if (savedId) {
-      resumeExecution(savedId, savedJira, savedUrl);
+      resumeExecution(savedId, savedJira, savedUrl, savedThreshold ? Number(savedThreshold) : 50);
     }
   }, []);
 
